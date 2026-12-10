@@ -1,10 +1,11 @@
 # Progress
 
 ## Status
+- 2026-12-10: **Build step 3 (M4 evaluation) done.** Corpus of 30 repositories frozen before any result (`fbfd56c`), baseline and ground truth for all 30, E1 to E7, false-negative review, key plot, `results/summary.json`. Headline: 2,474 osv-scanner alerts, X = 17.3 % pooled (9 % to 61 % depending on the hazard rule), 76 test-executed positives, 76 kept, 71 of them `reachable`, 0 false negatives. Details in the step 3 section. Nothing is running, no container or venv is left. Step 4 (SARIF, diff, Action, README) has not started.
 - 2026-12-10: **Build step 2 (M3 reachability) done.** Entry points, call graph, labels, `explain`, JSON report with labels and witness paths, 84-case micro-benchmark (100 %), sample repos, three real-project scans (plus two extra), comparison with JARVIS and PyCG, DESIGN.md sections 7 to 11. Step 3 (evaluation) has not started. Nothing is running; no container was used.
 - 2026-12-10: **Build step 1 (M1 and M2) done.** `reachscan inventory` and `reachscan scan --format json|table` work from a lockfile to alerts with vulnerable symbols; every non-malware alert is labelled `unknown`, basis `not-yet-analysed` (no call graph yet). 75 tests pass. Steps 2 to 4 (call graph and labels, evaluation, product and README) have not started.
 - Nothing is running: no background job, no container (Docker was not used in this step), `data/timing-cache` removed. `data/` is 879 MB (pkgsrc 522, git history 249, osv 39, osv-scanner binary 56, fixes 15).
-- Build steps: 4 (see SPEC.md section 15); step 2 done.
+- Build steps: 4 (see SPEC.md section 15); step 3 done.
 
 ## Decisions
 Spec-time decisions 1 to 10 are in SPEC.md section 2 (product is stdlib plus `packaging`; own AST call graph with JARVIS/PyCG only as comparison; OSV HTTP API; fix commits via plain git; labels and edge strengths; test-suite ground truth in `python:3.12-slim --network none`; pre-registered corpus rule; osv-scanner v2.7.1 baseline; "hand-verified" reworded; cores 5-7). Decisions taken during step 1, with reasons (DESIGN.md has the long form):
@@ -111,6 +112,65 @@ taskset -c 5-7 .venv/bin/python eval/ablate_real.py results/ablation_step2.csv d
 - The micro-benchmark counts `unknown` as "kept" for my tool; JARVIS and PyCG cannot say `unknown`.
 - Exit-code and `explain` behaviour are tested only on cached recordings and the two sample repos.
 - Files left on disk: `data/scan-repos` (165 MB), `data/demo-cache`, `.venv-jarvis`, `.venv-pycg`; step 3 needs the venvs, so I kept them. `data/` is 1.3 GB.
+
+## Build step 3: evaluation (M4)
+
+This step was started by an earlier attempt that was stopped midway: it had frozen the corpus, written the evaluation scripts and run the ground truth and 28 of 30 scans, but had not recorded any of it here. I kept that work (commits `2b7e113` to `cee67fc`), stopped a scan that had been running for 2 h 45 min without output, and finished the rest.
+
+Decisions taken in step 3 (the reasons are in DESIGN.md sections 12 to 15):
+28. **Test limits.** 600 s per repository (SPEC: 1,500), 60 s per test, 4 GB (SPEC: 6 GB), so that 30 repositories fit a working day at load 40 to 70. A run that hits the limit is stopped with SIGINT so pytest prints its summary and coverage saves its data.
+29. **Heavy wheels** (torch, tensorflow, jax, CUDA and similar pins) reject a repository before install (`rejected_heavy`, 37 of 121 tried): disk budget. The corpus therefore has no GPU-framework projects.
+30. **The project is not installed in the container** (its build backend is untrusted code); the host writes a text-only `.dist-info` so tests that read their own version still run.
+31. **Coverage core: the default.** `results/coverage_core.csv`: default 1.16x (rich) and 1.33x (poetry) of the plain pytest time, under the 3x limit; `sysmon` changed the test outcome on rich (954 passed, 2 failed, against 956 passed). Load 46 to 53.
+32. **Test-runner packages** (pytest and plugins, pluggy, coverage and a few more) are left out of V and Z: every run executes them. Nine alerts, seven of the first 83 positives.
+33. **Termination fixes in the call graph** (three failures found on the corpus: a `RecursionError` on gunicorn, a scan that did not finish on mcp-agent tests mode). Cycle guard for self-aliasing class attributes; reuse of cycle-cut inference results after 50,000 computations in one node; the 600 s budget is checked inside type inference; a `RecursionError` in a node becomes an `H2 code` hazard. Four new tests (one fails on the old code; one switches the reuse on for all 84 benchmark cases and checks that no label changes).
+34. **No round of call-graph fixes for recall.** The alert-level review has no false negative; the function-level misses fall into six classes without a cheap fix (DESIGN section 14). The numbers are from one round.
+35. **The hazard rule stays as specified** (default), although it removes 44 points of X compared with `off`. `--hazards imported-only` is reported as an alternative. Reason: the only evidence for relaxing it is that no test-observed positive needed it, and tests under-approximate.
+36. **E5 adapter:** src-layout projects get their `src/` contents at the top of the merged tree (the first run lost flask and click without it). PyCG crashes in its own code on 11 of 12 repositories; reported, not patched.
+
+### Commands (host load average 23 to 79; cores 5-7; every container `--cpuset-cpus 5-7`)
+```
+PYTHONNOUSERSITE=1 .venv/bin/python -m pytest -q                                   # 223 passed
+python eval/select_repos.py ...  ;  python eval/run_corpus.py --target 30          # earlier attempt: logs select_*.log, run_corpus.log
+python eval/coverage_core.py results/coverage_core.csv Textualize/rich python-poetry/poetry
+taskset -c 5-7 .venv/bin/python eval/scan_corpus.py                                # osv-scanner (median of 3) + reachscan prod/tests + 12 E6 configurations, per repository, data/scan/<id>.json
+taskset -c 5-7 .venv/bin/python eval/compare_backends.py results/backends.csv --max 12
+taskset -c 5-7 .venv/bin/python eval/time_reach.py results/timing_corpus.csv results/timing_corpus_labels.csv data/corpus/checkout/{pallets__flask,Textualize__rich,huggingface__ml-intern}
+taskset -c 5-7 .venv/bin/python eval/evaluate.py --out results
+taskset -c 5-7 .venv/bin/python eval/classify_fn.py results/false_negatives.csv ; ... results/function_misses_sample.csv
+taskset -c 5-7 .venv/bin/python eval/reachable_unexecuted.py results/reachable_unexecuted.csv
+taskset -c 5-7 .venv/bin/python eval/make_plots.py results
+```
+Ground truth for `Textualize/rich` and `python-poetry/poetry` was run again with `python eval/ground_truth.py OWNER/NAME` because the coverage-core experiment had overwritten their data; both repositories were rescanned afterwards (954 and 3,363 tests passed; corpus file says 956 for rich, a 2-test flake).
+
+### Results (all in `results/`; `summary.json` has the headline numbers)
+- **Corpus** (`corpus/repos.json`, `selection_log.csv`): 30 repositories (23 `uv.lock`, 6 `poetry.lock`, 1 `requirements.txt`), 2,474 osv-scanner alert groups, 3,172 pins in total. 121 candidates were tried in the container: 30 accepted, 37 heavy, 45 under 20 passing tests, 9 under 90 % installable. One accepted repository was also on the seed list; the seed list contributed no other accepted repository.
+- **E2 parity** (`parity.csv`): vulnerable `(name, version)` pins equal in **30 of 30** lockfiles and all 2,474 alert groups match by alias (M1 asked for 98 %). osv-scanner lists one pin more in most lockfiles: the project itself; unstract: 10 workspace or git packages.
+- **E3 alert reduction** (`alerts_by_repo.csv`, prod entries): kept 2,047 of 2,474. **X = 17.3 % pooled**, macro 23.3 % (bootstrap 95 % interval 12.2 to 36.6 %), per repository 0 to 100 %. Removed: 227 package-not-imported (9.2 points), 199 not-installed (8.0), **1 no-path (0.04)**. Labels: 454 reachable, 1,593 unknown, 427 unreachable. Of the unknown: 1,087 hazard (65 % of them with the first hazard in project code), 344 unmapped-imported, 162 weak path.
+- **E6 hazard modes** (`ablations.csv`): X = 9.3 % (strict), 17.3 % (default), 32.1 % (direct-only), 32.6 % (imported-only), 61.2 % (off, of which 10 points no-path). Zero false negatives in each. Other switches: weak edges as reachable change 162 alerts from unknown to reachable (X unchanged); `symbols=verified-only` 17.6 %; dropping module-kind symbols or broad fixes changes X by under 0.1 point; `tiers=T1` leaves 2 verifiable alerts (T1 alone is useless), T1+T2 gives the same X and Z as all tiers.
+- **E4 soundness** (`soundness.csv`, `confusion.csv`, `false_negatives.csv`): V = 1,492, **Z = 76** positives (55 advisory groups, 15 repositories, all tier T2), **Y = 76 kept** (Wilson 95 % interval 95.2 to 100 %), **Y_strict = 71 reachable** (93.4 %, 85.5 to 97.2 %), **false negatives 0**. The 5 others were `unknown` through weak edges; their root causes: 4 unresolved call site, 1 no static call site. Precision of `reachable` is at least 71 of 527 = 13.5 %; of the 456 reachable alerts with no execution, 300 are in modules the tests loaded and 156 in modules they did not (`reachable_unexecuted.csv`).
+- **Function-level soundness** (`function_soundness.csv`, `function_misses_sample.csv`): of 80,195 dependency functions executed by tests (test runner excluded), firm edges reach 63.6 %, firm+weak 85.7 %. Classes of a random 600 misses: module never imported statically 204, unresolved call site 220, no static call site 90, unmodelled dunder 62, property 15, metaclass 9.
+- **E1 on the corpus** (`mapping_coverage_corpus.csv`): 1,693 of 2,474 alerts (68 %) have function symbols; `not_in_dist` 247, `no_ref` 207, `only_tests_or_docs` 185, **`symbol_missing` 63 (2.5 %, the open question from step 1)**, `no_py_changes` 39, `no_function` 30, `fetch_failed` 8, `pr_not_found` 2. T3 gave 3 mapped alerts.
+- **E5 backends** (`backends.csv`, 12 repositories with at most 80 test files): recall of test-executed project functions, median over repositories: own firm 0.85, own firm+weak 0.98, JARVIS 0.63 (11 of 12 ran; crash on click), PyCG 0.0.8 ran on 1 of 12 (`IndexError` in its own code on the other 11, reproduced without my adapter). Median seconds: own 6.4, JARVIS 4.4, PyCG 1.6.
+- **E7 timing** (`timing.csv`, `timing_corpus.csv`): per repository from a warm cache, prod analysis median 17.3 s (0.3 to 145 s), tests analysis 14.9 s; osv-scanner median 2.6 s (0.9 to 6.9). Real CLI, cold / warm median of 3: flask 62 s / 3.3 s, rich 37 s / 10.3 s, ml-intern (177 pins, 237 alerts) 314 s / 54 s (load 49 to 61). ml-intern is at the edge of the budgets (5 min cold including downloads, 60 s warm).
+- **Key plot** `results/fig_alert_reduction.png`: one bar per repository, and the cost of the hazard rule.
+
+### Suspicious results examined
+- **No-path removes 1 alert.** Not a bug in the label: with the hazard rule off it removes 250. The default marks 1,087 alerts `hazard`; 65 % because of project code (an `importlib.import_module(x)`, `eval` or `getattr` with a computed name), the rest because of dependencies that load their own plugins (PIL, numpy, huggingface_hub, kombu, fsspec). The rule does what SPEC 5.8 says.
+- **Recall 76 of 76 looked too good.** Y counts `unknown` as kept, so it is mostly the work of `unknown`. The number that tests the graph is the 71 reachable (93.4 %), and the function-level recall (63.6 % firm, 85.7 % with weak edges) shows the graph is far from complete.
+- **Z fell from 83 to 76** when the pytest alerts were removed (they run in every test run). I noticed it from the package list of the positives (pytest 7).
+- **Parity 30 of 30** is higher than the 6 of 9 on fixtures: the fixtures were built to contain unpinned lines and constraints, the corpus lockfiles are machine-written. Not a reason to distrust it: pins, versions and alias groups are compared one by one.
+- **A scan that ran for 2 h 45 min** was `mcp-agent` in tests mode: exponential type inference in scipy and mpmath code, plus a budget that was only checked between nodes. Fixed (decision 33).
+- **PyCG on 1 of 12.** I reproduced the crash on flask's files outside my adapter before reporting it as the tool's.
+
+### Problems and open items after step 3
+- **X is small and almost entirely not from the call graph.** The README must say so: 17.3 % pooled (9 to 61 % by hazard mode), of which 8.0 points are markers and 9.2 points are packages no reached module imports. The bullet must not claim a call-graph reduction beyond that. `[X]` stays unfilled in the README until step 4 words it from `summary.json`.
+- Z = 76 is small and concentrated (pypdf 13, soupsieve 10); no T1 or T3 positive exists.
+- 2 of 30 repositories (fastapi_mcp, click) have no recognised entry point and ran in `library` mode (every public function is an entry): the most generous setting.
+- 63 alerts (2.5 %) lose their symbols to `symbol_missing`; T3 is nearly useless (3 mapped, 21 `symbol_missing`).
+- Cold scan of a 177-pin project takes 314 s on the loaded host.
+- Not built: offline matcher, `Pipfile.lock`, `pdm.lock`, `pylock.toml`.
+- Files on disk: `data/` is 4.7 GB (uv wheel cache and stale scans removed), `.venv-jarvis` and `.venv-pycg` kept. No container, no venv under `data/venvs`, nothing running.
 
 ## Homework facts used by the spec (measured 2026-12-10)
 - OSV PyPI dump: 27,243 records, 12,169 `MAL-`; of 14,453 non-malware non-withdrawn advisories 8,527 (59.0 %) have a GitHub commit URL or GIT range.
