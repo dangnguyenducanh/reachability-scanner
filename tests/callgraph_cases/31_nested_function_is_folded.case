@@ -1,0 +1,9 @@
+# expect: reachable
+# why: a nested def is part of its parent, even if never called (over-approximation)
+=== proj/app.py
+from vulnlib.core import danger
+
+def main():
+    def inner():
+        danger()
+    return 1

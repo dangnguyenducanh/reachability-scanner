@@ -1,0 +1,8 @@
+# expect: reachable
+# why: lambdas and comprehensions belong to the enclosing function
+=== proj/app.py
+from vulnlib.core import danger
+
+def main():
+    f = lambda: danger()
+    return [f() for _ in range(2)]

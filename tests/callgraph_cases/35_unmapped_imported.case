@@ -1,0 +1,9 @@
+# expect: unknown
+# basis: unmapped-imported
+# vuln: -
+# why: no vulnerable function known, package imported
+=== proj/app.py
+import vulnlib.core
+
+def main():
+    return 1

@@ -1,0 +1,8 @@
+# expect: unreachable
+# basis: package-not-imported
+# why: import_module("plugins." + name) can only load modules below `plugins`, not the dependency
+=== proj/app.py
+import importlib
+
+def main(name):
+    return importlib.import_module("plugins." + name)

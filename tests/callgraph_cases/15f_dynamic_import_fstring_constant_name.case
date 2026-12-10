@@ -1,0 +1,10 @@
+# expect: unknown
+# basis: hazard:H1
+# why: an f-string whose leading part is a module-level constant naming the dependency
+=== proj/app.py
+import importlib
+
+NAMESPACE = "vulnlib"
+
+def main(name):
+    return importlib.import_module(f"{NAMESPACE}.{name}")

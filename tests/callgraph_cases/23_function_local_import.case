@@ -1,0 +1,6 @@
+# expect: reachable
+# why: import inside the function
+=== proj/app.py
+def main():
+    from vulnlib.core import danger
+    danger()

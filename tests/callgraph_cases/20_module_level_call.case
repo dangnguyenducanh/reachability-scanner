@@ -1,0 +1,13 @@
+# expect: reachable
+# why: a call at module level of the dependency runs on import
+=== proj/app.py
+import vulnlib.boot
+
+def main():
+    return 1
+=== dist/vulnlib/boot.py
+from .core import danger
+danger()
+=== dist/vulnlib/core.py
+def danger():
+    return 1

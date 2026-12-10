@@ -1,0 +1,12 @@
+# expect: reachable
+# why: project -> otherlib -> vulnlib (two fake distributions)
+=== proj/app.py
+from otherlib import run
+
+def main():
+    run()
+=== dist/otherlib/__init__.py
+from vulnlib.core import danger
+
+def run():
+    danger()

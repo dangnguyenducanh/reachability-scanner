@@ -1,0 +1,10 @@
+# expect: reachable
+# why: both sides of try/except ImportError are considered
+=== proj/app.py
+try:
+    from vulnlib.core import danger
+except ImportError:
+    danger = None
+
+def main():
+    danger()

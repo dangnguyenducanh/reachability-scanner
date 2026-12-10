@@ -1,0 +1,13 @@
+# expect: unreachable
+# basis: no-path
+# why: twin: re-export imported but not called
+=== proj/app.py
+import vulnlib
+
+def main():
+    return vulnlib.__name__
+=== dist/vulnlib/__init__.py
+from .core import danger
+=== dist/vulnlib/core.py
+def danger():
+    return 1

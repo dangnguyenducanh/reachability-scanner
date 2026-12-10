@@ -1,0 +1,6 @@
+# expect: unreachable
+# basis: package-not-imported
+# why: a dynamic lookup finds only objects that are already loaded; the dependency is never imported
+=== proj/app.py
+def main(obj, name):
+    return getattr(obj, name)()

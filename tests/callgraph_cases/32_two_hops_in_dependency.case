@@ -1,0 +1,16 @@
+# expect: reachable
+# why: project -> dist api -> dist core
+=== proj/app.py
+from vulnlib.api import handle
+
+def main():
+    handle()
+=== dist/vulnlib/__init__.py
+=== dist/vulnlib/api.py
+from .core import danger
+
+def handle():
+    danger()
+=== dist/vulnlib/core.py
+def danger():
+    return 1

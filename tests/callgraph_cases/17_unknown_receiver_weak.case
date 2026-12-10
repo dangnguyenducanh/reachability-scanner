@@ -1,0 +1,12 @@
+# expect: unknown
+# basis: symbol-weak-path
+# vuln: vulnlib.core:Engine.danger_method
+# why: receiver type unknown: a method of that name exists, weak edge
+=== proj/app.py
+import vulnlib.core  # in the parse set, but nothing here says what `x` is
+
+def use(x):
+    x.danger_method()
+
+def main(obj):
+    use(obj)

@@ -1,0 +1,8 @@
+# expect: reachable
+# why: Thread(target=f) references f
+=== proj/app.py
+import threading
+from vulnlib.core import danger
+
+def main():
+    threading.Thread(target=danger).start()

@@ -1,0 +1,9 @@
+# expect: unknown
+# basis: hazard:H2
+# why: globals()[name] can pick any loaded function
+=== proj/app.py
+import vulnlib.core
+from vulnlib.core import other
+
+def main(name):
+    return globals()[name]()

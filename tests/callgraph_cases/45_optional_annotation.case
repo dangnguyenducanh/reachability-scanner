@@ -1,0 +1,13 @@
+# expect: reachable
+# vuln: vulnlib.core:Engine.danger_method
+# why: Optional[Cls] types the parameter
+=== proj/app.py
+from typing import Optional
+from vulnlib.core import Engine
+
+def use(e: Optional[Engine] = None):
+    if e:
+        e.danger_method()
+
+def main(x):
+    use(x)

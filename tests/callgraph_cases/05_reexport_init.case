@@ -1,0 +1,12 @@
+# expect: reachable
+# why: package __init__ re-exports with a relative import
+=== proj/app.py
+import vulnlib
+
+def main():
+    vulnlib.danger()
+=== dist/vulnlib/__init__.py
+from .core import danger
+=== dist/vulnlib/core.py
+def danger():
+    return 1

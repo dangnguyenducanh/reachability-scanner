@@ -1,0 +1,17 @@
+# expect: reachable
+# vuln: vulnlib.core:Guard.__enter__
+# why: with Cls() runs __enter__
+=== proj/app.py
+from vulnlib.core import Guard
+
+def main():
+    with Guard():
+        pass
+=== dist/vulnlib/__init__.py
+=== dist/vulnlib/core.py
+class Guard:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False

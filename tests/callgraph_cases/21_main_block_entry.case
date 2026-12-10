@@ -1,0 +1,11 @@
+# expect: reachable
+# entry: app:<main>
+# why: the script entry runs the __main__ block
+=== proj/app.py
+from vulnlib.core import danger
+
+def main():
+    return 1
+
+if __name__ == "__main__":
+    danger()

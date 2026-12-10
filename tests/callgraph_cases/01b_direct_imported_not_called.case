@@ -1,0 +1,8 @@
+# expect: unreachable
+# basis: no-path
+# why: twin: imported, never called
+=== proj/app.py
+from vulnlib.core import danger
+
+def main():
+    return 1

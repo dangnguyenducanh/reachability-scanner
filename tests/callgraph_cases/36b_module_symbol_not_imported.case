@@ -1,0 +1,8 @@
+# expect: unreachable
+# vuln: vulnlib.core:<module>
+# why: twin: that module is not imported
+=== proj/app.py
+import vulnlib
+
+def main():
+    return 1

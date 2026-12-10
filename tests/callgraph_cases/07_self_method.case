@@ -1,0 +1,14 @@
+# expect: reachable
+# why: self.m() inside a project class
+=== proj/app.py
+from vulnlib.core import danger
+
+class App:
+    def run(self):
+        self.go()
+
+    def go(self):
+        danger()
+
+def main():
+    App().run()

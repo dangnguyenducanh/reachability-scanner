@@ -1,0 +1,10 @@
+# expect: reachable
+# basis: symbol-path
+# entry: pkg.cli:main
+# why: running pkg.cli:main imports pkg.cli, so pkg/__init__.py runs first
+=== proj/pkg/__init__.py
+from vulnlib.core import danger
+danger()
+=== proj/pkg/cli.py
+def main():
+    return 1

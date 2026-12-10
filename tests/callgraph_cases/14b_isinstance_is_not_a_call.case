@@ -1,0 +1,9 @@
+# expect: unreachable
+# basis: no-path
+# vuln: vulnlib.core:Engine.__init__
+# why: isinstance(x, Cls) does not instantiate
+=== proj/app.py
+from vulnlib.core import Engine
+
+def main(x=None):
+    return isinstance(x, Engine)

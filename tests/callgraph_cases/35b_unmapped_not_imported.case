@@ -1,0 +1,7 @@
+# expect: unreachable
+# basis: package-not-imported
+# vuln: -
+# why: no vulnerable function known, package never imported
+=== proj/app.py
+def main():
+    return 1

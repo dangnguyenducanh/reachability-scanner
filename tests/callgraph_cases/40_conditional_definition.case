@@ -1,0 +1,16 @@
+# expect: reachable
+# why: a function defined in both branches of an if
+=== proj/app.py
+import vulnlib.core as c
+
+def main():
+    c.danger()
+=== dist/vulnlib/__init__.py
+=== dist/vulnlib/core.py
+import sys
+if sys.version_info >= (3, 0):
+    def danger():
+        return 1
+else:
+    def danger():
+        return 2

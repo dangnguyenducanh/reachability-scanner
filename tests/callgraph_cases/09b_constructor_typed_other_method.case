@@ -1,0 +1,10 @@
+# expect: unreachable
+# basis: no-path
+# vuln: vulnlib.core:Engine.danger_method
+# why: twin: x = Cls(); x.other_method()
+=== proj/app.py
+from vulnlib.core import Engine
+
+def main():
+    e = Engine()
+    e.safe()

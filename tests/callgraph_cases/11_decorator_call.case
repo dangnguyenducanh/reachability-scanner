@@ -1,0 +1,20 @@
+# expect: reachable
+# why: a decorator from the distribution runs at import time
+=== proj/app.py
+from vulnlib.deco import deco
+
+@deco
+def handler():
+    return 1
+
+def main():
+    return handler()
+=== dist/vulnlib/deco.py
+from .core import danger
+
+def deco(fn):
+    danger()
+    return fn
+=== dist/vulnlib/core.py
+def danger():
+    return 1

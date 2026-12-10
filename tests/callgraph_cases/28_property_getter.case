@@ -1,0 +1,14 @@
+# expect: reachable
+# vuln: vulnlib.core:Engine.value
+# why: attribute access on a typed receiver runs the property getter
+=== proj/app.py
+from vulnlib.core import Engine
+
+def main():
+    return Engine().value
+=== dist/vulnlib/__init__.py
+=== dist/vulnlib/core.py
+class Engine:
+    @property
+    def value(self):
+        return 1

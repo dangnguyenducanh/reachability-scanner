@@ -49,7 +49,8 @@ def test_scan_json_offline_from_cache(tmp_path, capsys):
     r = json.loads(capsys.readouterr().out)
     assert r["schema"] == 1 and r["tool"]["name"] == "reachscan" and len(r["alerts"]) == 5
     a = next(x for x in r["alerts"] if x["id"] == "GHSA-cpwx-vrp4-4pq7")
-    assert a["label"] == "unknown" and a["basis"] == "not-yet-analysed"
+    # the cache has no package sources: the alert can be neither confirmed nor dismissed
+    assert a["label"] == "unknown" and a["basis"] == "source-unavailable"
     assert a["mapping"]["unmapped_reason"] == "no_ref" and a["package"] == "jinja2" and "PYSEC-2026-1471" in a["aliases"]
     assert {"id", "aliases", "package", "version", "severity", "fixed_versions", "label", "basis", "symbols", "mapping",
             "witness", "hazards"} <= set(a)
@@ -83,3 +84,43 @@ def test_malware_advisory_is_not_applicable_and_never_fetched(tmp_path, capsys):
     assert main(["scan", str(p), "--cache-dir", str(c), "--offline", "--format", "json", "--fail-on", "any"]) == 1
     a = json.loads(capsys.readouterr().out)["alerts"][0]
     assert (a["label"], a["basis"]) == ("not_applicable", "malware") and a["mapping"]["tier"] is None
+
+
+def fake_dist(cache: Path, name: str, version: str, files: dict[str, str]) -> None:
+    """A cached, already unpacked distribution (what Sources.fetch would have produced)."""
+    d = cache / "pkgsrc" / name / version
+    for rel, text in files.items():
+        (d / rel).parent.mkdir(parents=True, exist_ok=True)
+        (d / rel).write_text(text)
+    (d / ".manifest.json").write_text(json.dumps({"name": name, "version": version, "layout": "wheel", "roots": ["."]}))
+
+
+def test_scan_labels_offline_with_sources(tmp_path, capsys):
+    """Whole pipeline offline: an unmapped advisory is dismissed when the package is never imported and kept
+    as `unknown` as soon as the project imports it."""
+    c = seeded_cache(tmp_path)
+    fake_dist(c, "jinja2", "3.1.2", {"jinja2/__init__.py": "def render():\n    return 1\n"})
+    fake_dist(c, "markupsafe", "2.1.3", {"markupsafe/__init__.py": ""})
+    p = project(tmp_path)
+    (p / "app.py").write_text("def main():\n    return 1\n\nif __name__ == '__main__':\n    main()\n")
+    assert main(["scan", str(p), "--cache-dir", str(c), "--offline", "--format", "json", "--show-all"]) == 0
+    r = json.loads(capsys.readouterr().out)
+    assert r["entries"]["mode"] == "prod" and r["entries"]["count"] >= 1
+    assert {(a["label"], a["basis"]) for a in r["alerts"]} == {("unreachable", "package-not-imported")}
+    (p / "app.py").write_text("import jinja2\n\ndef main():\n    return jinja2.render()\n\nif __name__ == '__main__':\n    main()\n")
+    assert main(["scan", str(p), "--cache-dir", str(c), "--offline", "--format", "json"]) == 0
+    r = json.loads(capsys.readouterr().out)
+    assert {(a["label"], a["basis"]) for a in r["alerts"]} == {("unknown", "unmapped-imported")}
+    assert r["stats"]["graph"]["modules"] >= 2
+
+
+def test_explain_prints_label_and_basis(tmp_path, capsys):
+    c = seeded_cache(tmp_path)
+    fake_dist(c, "jinja2", "3.1.2", {"jinja2/__init__.py": ""})
+    fake_dist(c, "markupsafe", "2.1.3", {"markupsafe/__init__.py": ""})
+    p = project(tmp_path)
+    (p / "app.py").write_text("if __name__ == '__main__':\n    pass\n")
+    assert main(["explain", "CVE-2025-27516", str(p), "--cache-dir", str(c), "--offline"]) == 0
+    out = capsys.readouterr().out
+    assert "GHSA-cpwx-vrp4-4pq7" in out and "label: unreachable  basis: package-not-imported" in out and "no_ref" in out
+    assert main(["explain", "GHSA-nope", str(p), "--cache-dir", str(c), "--offline"]) == 2

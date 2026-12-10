@@ -1,0 +1,11 @@
+# expect: reachable
+# vuln: vulnlib.core:Engine.danger_method
+# why: the return annotation types the call result
+=== proj/app.py
+from vulnlib.core import Engine
+
+def make() -> Engine:
+    return None
+
+def main():
+    make().danger_method()

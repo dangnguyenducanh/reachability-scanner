@@ -1,0 +1,15 @@
+# expect: reachable
+# vuln: vulnlib.core:Engine.danger_method
+# why: self.x = Cls() in __init__ types self.x in other methods
+=== proj/app.py
+from vulnlib.core import Engine
+
+class App:
+    def __init__(self):
+        self.engine = Engine()
+
+    def go(self):
+        self.engine.danger_method()
+
+def main():
+    App().go()

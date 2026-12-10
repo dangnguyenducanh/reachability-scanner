@@ -1,0 +1,12 @@
+# expect: reachable
+# vuln: vulnlib.core:Engine.danger_method
+# why: super().m() reaches the base class method
+=== proj/app.py
+from vulnlib.core import Engine
+
+class Mine(Engine):
+    def danger_method(self):
+        return super().danger_method()
+
+def main():
+    Mine().danger_method()

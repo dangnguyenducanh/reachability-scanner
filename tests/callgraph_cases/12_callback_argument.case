@@ -1,0 +1,10 @@
+# expect: reachable
+# why: a function passed as argument is address-taken
+=== proj/app.py
+from vulnlib.core import danger
+
+def apply(cb):
+    return cb
+
+def main():
+    apply(danger)

@@ -1,0 +1,8 @@
+# expect: unknown
+# basis: hazard:H1
+# why: import_module with a non-constant argument may load anything
+=== proj/app.py
+import importlib
+
+def main(name):
+    importlib.import_module(name)

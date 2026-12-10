@@ -1,0 +1,14 @@
+# expect: reachable
+# vuln: vulnlib.core:Engine.create
+# why: Cls.create() through a class attribute
+=== proj/app.py
+from vulnlib.core import Engine
+
+def main():
+    Engine.create()
+=== dist/vulnlib/__init__.py
+=== dist/vulnlib/core.py
+class Engine:
+    @classmethod
+    def create(cls):
+        return cls()

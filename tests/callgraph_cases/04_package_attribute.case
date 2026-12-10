@@ -1,0 +1,7 @@
+# expect: reachable
+# why: import pkg.sub binds pkg; pkg.sub.f()
+=== proj/app.py
+import vulnlib.core
+
+def main():
+    vulnlib.core.danger()

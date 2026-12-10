@@ -1,0 +1,16 @@
+# expect: reachable
+# why: base class resolved through an import in another module
+=== proj/app.py
+from lib2 import Base
+
+class App(Base):
+    pass
+
+def main():
+    App().go()
+=== dist/lib2/__init__.py
+from vulnlib.core import danger
+
+class Base:
+    def go(self):
+        danger()

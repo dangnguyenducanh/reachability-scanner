@@ -1,0 +1,9 @@
+# expect: unreachable
+# basis: no-path
+# why: twin: the dependency registers no entry points, so a group lookup cannot load it
+=== proj/app.py
+from importlib.metadata import entry_points
+import vulnlib.core
+
+def main(group):
+    return entry_points(group=group)

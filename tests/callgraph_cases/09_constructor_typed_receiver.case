@@ -1,0 +1,9 @@
+# expect: reachable
+# vuln: vulnlib.core:Engine.danger_method
+# why: x = Cls(); x.m()
+=== proj/app.py
+from vulnlib.core import Engine
+
+def main():
+    e = Engine()
+    e.danger_method()

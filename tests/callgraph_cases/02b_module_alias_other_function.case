@@ -1,0 +1,8 @@
+# expect: unreachable
+# basis: no-path
+# why: twin: calls another function of the module
+=== proj/app.py
+import vulnlib.core as c
+
+def main():
+    c.other()

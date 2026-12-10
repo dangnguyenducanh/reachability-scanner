@@ -1,0 +1,7 @@
+# expect: reachable
+# why: from m import f as g
+=== proj/app.py
+from vulnlib.core import danger as d
+
+def main():
+    d()

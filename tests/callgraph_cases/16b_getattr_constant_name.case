@@ -1,0 +1,7 @@
+# expect: reachable
+# why: getattr with a constant name is an attribute access
+=== proj/app.py
+import vulnlib.core as c
+
+def main():
+    return getattr(c, "danger")()

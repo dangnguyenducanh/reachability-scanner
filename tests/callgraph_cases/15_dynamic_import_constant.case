@@ -1,0 +1,8 @@
+# expect: unknown
+# basis: hazard:H1
+# why: importlib.import_module naming the distribution is hazard H1
+=== proj/app.py
+import importlib
+
+def main():
+    importlib.import_module("vulnlib.core")

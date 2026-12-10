@@ -1,0 +1,8 @@
+# expect: unknown
+# basis: hazard:H2
+# why: eval in project code can reach anything
+=== proj/app.py
+import vulnlib.core
+
+def main(code):
+    return eval(code)

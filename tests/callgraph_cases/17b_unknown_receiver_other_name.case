@@ -1,0 +1,12 @@
+# expect: unreachable
+# basis: no-path
+# vuln: vulnlib.core:Engine.danger_method
+# why: twin: unknown receiver, no candidate has that name
+=== proj/app.py
+import vulnlib.core
+
+def use(x):
+    x.nothing_like_it()
+
+def main(obj):
+    use(obj)

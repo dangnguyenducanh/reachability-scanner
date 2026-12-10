@@ -1,0 +1,24 @@
+# expect: reachable
+# vuln: vulnlib.impl:Impl.go
+# why: a call on a base-class typed value may reach a subclass override (CHA)
+=== proj/app.py
+from vulnlib.core import Base
+
+def use(b: Base):
+    b.go()
+
+def main(x):
+    use(x)
+=== dist/vulnlib/__init__.py
+from .core import Base
+from .impl import Impl
+=== dist/vulnlib/core.py
+class Base:
+    def go(self):
+        return 0
+=== dist/vulnlib/impl.py
+from .core import Base
+
+class Impl(Base):
+    def go(self):
+        return 1

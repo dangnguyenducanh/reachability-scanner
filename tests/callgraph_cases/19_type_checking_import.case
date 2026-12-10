@@ -1,0 +1,11 @@
+# expect: unreachable
+# basis: package-not-imported
+# why: imports under TYPE_CHECKING never run
+=== proj/app.py
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from vulnlib.core import danger
+
+def main():
+    return 1

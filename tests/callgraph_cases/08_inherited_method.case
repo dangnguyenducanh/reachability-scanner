@@ -1,0 +1,14 @@
+# expect: reachable
+# why: method found on a base class
+=== proj/app.py
+from vulnlib.core import danger
+
+class Base:
+    def go(self):
+        danger()
+
+class App(Base):
+    pass
+
+def main():
+    App().go()

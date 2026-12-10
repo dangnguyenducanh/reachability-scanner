@@ -1,0 +1,8 @@
+# expect: reachable
+# basis: symbol-path
+# why: plain from-import and call
+=== proj/app.py
+from vulnlib.core import danger
+
+def main():
+    danger()

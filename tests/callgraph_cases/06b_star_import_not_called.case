@@ -1,0 +1,13 @@
+# expect: unreachable
+# why: twin: star import, function not called
+=== proj/app.py
+from vulnlib.api import *
+
+def main():
+    return 1
+=== dist/vulnlib/api.py
+from .core import danger
+__all__ = ["danger"]
+=== dist/vulnlib/core.py
+def danger():
+    return 1

@@ -1,0 +1,13 @@
+# expect: reachable
+# why: the dependency's __init__ calls the vulnerable function
+=== proj/app.py
+import vulnlib
+
+def main():
+    return 1
+=== dist/vulnlib/__init__.py
+from .core import danger
+danger()
+=== dist/vulnlib/core.py
+def danger():
+    return 1

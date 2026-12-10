@@ -1,0 +1,13 @@
+# expect: unreachable
+# basis: no-path
+# why: twin: otherlib.run is never called
+=== proj/app.py
+from otherlib import run
+
+def main():
+    return 1
+=== dist/otherlib/__init__.py
+from vulnlib.core import danger
+
+def run():
+    danger()

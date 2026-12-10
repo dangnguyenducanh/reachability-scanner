@@ -1,0 +1,9 @@
+# expect: reachable
+# basis: module-imported
+# vuln: vulnlib.core:<module>
+# why: module-level vulnerable code runs when the module is imported
+=== proj/app.py
+import vulnlib.core
+
+def main():
+    return 1

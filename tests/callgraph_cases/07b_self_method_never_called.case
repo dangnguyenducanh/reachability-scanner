@@ -1,0 +1,15 @@
+# expect: unreachable
+# basis: no-path
+# why: twin: the method that calls danger is never called
+=== proj/app.py
+from vulnlib.core import danger
+
+class App:
+    def run(self):
+        return 1
+
+    def go(self):
+        danger()
+
+def main():
+    App().run()

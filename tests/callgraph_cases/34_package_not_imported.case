@@ -1,0 +1,6 @@
+# expect: unreachable
+# basis: package-not-imported
+# why: the distribution is never imported
+=== proj/app.py
+def main():
+    return 1

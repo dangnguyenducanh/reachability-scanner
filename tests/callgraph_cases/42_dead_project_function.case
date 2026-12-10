@@ -1,0 +1,11 @@
+# expect: unreachable
+# basis: no-path
+# why: project function that calls danger is never called from an entry
+=== proj/app.py
+from vulnlib.core import danger
+
+def unused():
+    danger()
+
+def main():
+    return 1

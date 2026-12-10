@@ -1,0 +1,11 @@
+# expect: unreachable
+# basis: no-path
+# why: twin: another function is passed
+=== proj/app.py
+from vulnlib.core import danger, other
+
+def apply(cb):
+    return cb
+
+def main():
+    apply(other)

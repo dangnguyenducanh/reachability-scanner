@@ -1,0 +1,8 @@
+# expect: reachable
+# why: partial(f) references f
+=== proj/app.py
+import functools
+from vulnlib.core import danger
+
+def main():
+    return functools.partial(danger)()

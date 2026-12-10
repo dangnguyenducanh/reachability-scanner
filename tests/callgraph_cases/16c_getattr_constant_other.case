@@ -1,0 +1,8 @@
+# expect: unreachable
+# basis: no-path
+# why: twin: constant name of another function
+=== proj/app.py
+import vulnlib.core as c
+
+def main():
+    return getattr(c, "other")()

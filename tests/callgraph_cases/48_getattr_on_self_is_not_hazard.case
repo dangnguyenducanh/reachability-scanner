@@ -1,0 +1,12 @@
+# expect: unreachable
+# basis: no-path
+# why: getattr(self, name) stays inside the class's own members
+=== proj/app.py
+import vulnlib.core
+
+class App:
+    def go(self, name):
+        return getattr(self, name)
+
+def main():
+    App().go("x")

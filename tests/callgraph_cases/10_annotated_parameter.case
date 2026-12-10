@@ -1,0 +1,11 @@
+# expect: reachable
+# vuln: vulnlib.core:Engine.danger_method
+# why: parameter annotation gives the receiver type
+=== proj/app.py
+from vulnlib.core import Engine
+
+def use(e: Engine):
+    e.danger_method()
+
+def main(*args):
+    use(args[0])

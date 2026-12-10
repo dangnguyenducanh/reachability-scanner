@@ -1,0 +1,20 @@
+# expect: unreachable
+# basis: no-path
+# why: twin: the decorator exists but is not used
+=== proj/app.py
+from vulnlib.deco import deco
+
+def handler():
+    return 1
+
+def main():
+    return handler()
+=== dist/vulnlib/deco.py
+from .core import danger
+
+def deco(fn):
+    danger()
+    return fn
+=== dist/vulnlib/core.py
+def danger():
+    return 1

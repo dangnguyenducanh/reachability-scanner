@@ -1,0 +1,9 @@
+# expect: reachable
+# why: a function stored in a dict at module level is address-taken
+=== proj/app.py
+from vulnlib.core import danger
+
+HANDLERS = {"a": danger}
+
+def main():
+    return HANDLERS["a"]()

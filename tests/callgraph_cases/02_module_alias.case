@@ -1,0 +1,7 @@
+# expect: reachable
+# why: import x.y as c; c.f()
+=== proj/app.py
+import vulnlib.core as c
+
+def main():
+    c.danger()

@@ -1,0 +1,15 @@
+# expect: reachable
+# vuln: vulnlib.core:Engine.danger_method
+# why: instance created at module level of the dependency
+=== proj/app.py
+from vulnlib.core import engine
+
+def main():
+    engine.danger_method()
+=== dist/vulnlib/__init__.py
+=== dist/vulnlib/core.py
+class Engine:
+    def danger_method(self):
+        return 1
+
+engine = Engine()

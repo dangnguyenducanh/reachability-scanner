@@ -1,0 +1,11 @@
+# expect: unreachable
+# basis: no-path
+# why: twin: the eval is in a function nobody calls
+=== proj/app.py
+import vulnlib.core
+
+def never(code):
+    return eval(code)
+
+def main():
+    return 1

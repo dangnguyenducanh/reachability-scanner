@@ -1,0 +1,10 @@
+# expect: unknown
+# basis: hazard:H1
+# groups: myapp.plugins
+# why: entry_points() with a non-constant group may load a plugin from a dependency that registers entry points
+=== proj/app.py
+from importlib.metadata import entry_points
+import vulnlib.core
+
+def main(group):
+    return entry_points(group=group)

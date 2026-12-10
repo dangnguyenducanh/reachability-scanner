@@ -1,0 +1,98 @@
+# expect: unreachable
+# basis: no-path
+# vuln: vulnlib.core:C0.process
+# why: twin: nobody calls .process
+=== proj/app.py
+import vulnlib.core
+
+def main(obj):
+    return obj
+=== dist/vulnlib/__init__.py
+=== dist/vulnlib/core.py
+class C0:
+    def process(self):
+        return 0
+
+class C1:
+    def process(self):
+        return 1
+
+class C2:
+    def process(self):
+        return 2
+
+class C3:
+    def process(self):
+        return 3
+
+class C4:
+    def process(self):
+        return 4
+
+class C5:
+    def process(self):
+        return 5
+
+class C6:
+    def process(self):
+        return 6
+
+class C7:
+    def process(self):
+        return 7
+
+class C8:
+    def process(self):
+        return 8
+
+class C9:
+    def process(self):
+        return 9
+
+class C10:
+    def process(self):
+        return 10
+
+class C11:
+    def process(self):
+        return 11
+
+class C12:
+    def process(self):
+        return 12
+
+class C13:
+    def process(self):
+        return 13
+
+class C14:
+    def process(self):
+        return 14
+
+class C15:
+    def process(self):
+        return 15
+
+class C16:
+    def process(self):
+        return 16
+
+class C17:
+    def process(self):
+        return 17
+
+class C18:
+    def process(self):
+        return 18
+
+class C19:
+    def process(self):
+        return 19
+
+class C20:
+    def process(self):
+        return 20
+
+class C21:
+    def process(self):
+        return 21

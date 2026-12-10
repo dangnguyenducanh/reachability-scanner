@@ -1,0 +1,8 @@
+# expect: unknown
+# basis: hazard:H2
+# why: getattr with a computed name on a dependency object is hazard H2
+=== proj/app.py
+import vulnlib.core as c
+
+def main(name):
+    return getattr(c, name)()

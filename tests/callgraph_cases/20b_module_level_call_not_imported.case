@@ -1,0 +1,14 @@
+# expect: unreachable
+# basis: no-path
+# why: twin: the importing module is not imported
+=== proj/app.py
+import vulnlib.core
+
+def main():
+    return 1
+=== dist/vulnlib/boot.py
+from .core import danger
+danger()
+=== dist/vulnlib/core.py
+def danger():
+    return 1

@@ -1,0 +1,16 @@
+# expect: reachable
+# basis: symbol-path
+# why: importing a submodule runs the parent package's __init__ first, which calls the vulnerable function
+=== proj/app.py
+import vulnlib.sub
+
+def main():
+    return 1
+=== dist/vulnlib/__init__.py
+from .core import danger
+danger()
+=== dist/vulnlib/sub.py
+X = 1
+=== dist/vulnlib/core.py
+def danger():
+    return 1

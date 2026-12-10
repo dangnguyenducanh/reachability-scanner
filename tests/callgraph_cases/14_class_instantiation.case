@@ -1,0 +1,8 @@
+# expect: reachable
+# vuln: vulnlib.core:Engine.__init__
+# why: Cls() runs __init__
+=== proj/app.py
+from vulnlib.core import Engine
+
+def main():
+    Engine()

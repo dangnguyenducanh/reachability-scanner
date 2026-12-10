@@ -1,0 +1,8 @@
+# expect: unreachable
+# basis: package-not-imported
+# why: twin: a constant that names something else
+=== proj/app.py
+import importlib
+
+def main():
+    importlib.import_module("json")
