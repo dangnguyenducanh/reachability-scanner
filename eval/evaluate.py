@@ -17,11 +17,10 @@ from __future__ import annotations
 import ast
 import collections
 import csv
-import gzip
-import hashlib
 import json
 import math
 import random
+import re
 import statistics
 import sys
 from pathlib import Path
@@ -30,13 +29,13 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "eval"))
 
-from reachscan.sources import module_files  # noqa: E402
-from reachscan.symbols import function_spans, parse  # noqa: E402
 from scan_corpus import CONFIGS, with_symbols  # noqa: E402
+from truth import PKGSRC, Truth, body_lines  # noqa: E402
 
 DATA = ROOT / "data"
-PKGSRC = DATA / "cache" / "pkgsrc"
 KEPT = ("reachable", "unknown", "not_applicable")
+HARNESS = re.compile(r"^(pytest|pytest-.*|pytest_.*|pluggy|iniconfig|execnet|coverage|pytest-cov|py|exceptiongroup)$")   # the test runner, not the code under test
+FN_CONFIGS = ("default", "hazards=off", "hazards=imported-only", "hazards=direct-only")   # false negatives are listed for these
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -55,75 +54,6 @@ def write_csv(path: Path, rows: list[dict]) -> None:
         w = csv.DictWriter(f, fieldnames=keys)
         w.writeheader()
         w.writerows(rows)
-
-
-# ------------------------------------------------------------------ ground truth: did a test execute this symbol?
-def body_lines(fn: ast.AST) -> set[int]:
-    """Lines of the statements inside a function body: not the `def` and decorator lines, not a leading docstring (SPEC 5.9.5)."""
-    body = list(fn.body)
-    if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) \
-            and isinstance(body[0].value.value, str):
-        body = body[1:]
-    return {n.lineno for st in body for n in ast.walk(st) if isinstance(n, ast.stmt)}
-
-
-class Truth:
-    """Executed lines of one repository (data/gt/<id>/executed.json.gz) and symbol lookups against them."""
-
-    def __init__(self, id_: str):
-        f = DATA / "gt" / id_ / "executed.json.gz"
-        self.ok = f.exists()
-        self.lines, self.sha = ({}, {})
-        if self.ok:
-            with gzip.open(f, "rt") as fh:
-                d = json.load(fh)
-            self.lines, self.sha = d["lines"], d["sha"]
-        self._file_cache: dict[tuple[str, str, str], tuple | None] = {}
-
-    def _site_key(self, module: str) -> str | None:
-        rel = module.replace(".", "/")
-        for k in (f"site:{rel}.py", f"site:{rel}/__init__.py"):
-            if k in self.lines:
-                return k
-        return None
-
-    def _file(self, pkg: str, version: str, module: str):
-        """-> (parsed spans by qualname, path text sha16, executed key or None) of the unpacked wheel's file, or None"""
-        ck = (pkg, version, module)
-        if ck not in self._file_cache:
-            dest = PKGSRC / pkg / version
-            files = module_files(dest) if dest.is_dir() else {}
-            rel = files.get(module)
-            if rel is None:
-                self._file_cache[ck] = None
-            else:
-                raw = (dest / rel).read_bytes()
-                try:
-                    spans = {s.qualname: s for s in function_spans(parse(raw.decode("utf-8", "replace")))}
-                except SyntaxError:
-                    spans = {}
-                self._file_cache[ck] = (spans, hashlib.sha256(raw).hexdigest()[:16], self._site_key(module))
-        return self._file_cache[ck]
-
-    def symbol(self, pkg: str, version: str, sym: dict) -> str:
-        """'executed' | 'not_executed' | 'file_mismatch' (the wheel parsed here is not the file the tests ran) | 'no_data'"""
-        if not self.ok:
-            return "no_data"
-        info = self._file(pkg, version, sym["module"])
-        if info is None:
-            return "no_data"
-        spans, sha, key = info
-        if key is None:
-            return "not_executed"            # the module never ran, so no function of it did
-        if self.sha.get(key) not in (None, sha):
-            return "file_mismatch"
-        ex = set(self.lines[key])
-        if sym["kind"] == "module":
-            return "executed" if ex else "not_executed"
-        span = spans.get(sym["qualname"])
-        if span is None:
-            return "no_data"
-        return "executed" if body_lines(span.node) & ex else "not_executed"
 
 
 # ------------------------------------------------------------------ the join
@@ -241,9 +171,6 @@ def evaluate(out: Path) -> dict:
                 Z += 1
                 Y += a["label"] in ("reachable", "unknown")
                 Ys += a["label"] == "reachable"
-                if a["label"] == "unreachable":
-                    fn_rows.append({"repo": repo["full_name"], "alert": k, "symbols": ";".join(f"{s['module']}:{s['qualname']}" for s, t in st if t == "executed"),
-                                    "basis": a["basis"], "tier": a["mapping"]["tier"], "root_cause": ""})
         sec = prod["seconds"]
         per_repo.append({
             "repo": repo["full_name"], "format": repo["format"], "pins": len(inv), "direct": sum(1 for p in inv.values() if p["direct"]),
@@ -256,7 +183,6 @@ def evaluate(out: Path) -> dict:
             "load_average": prod["load_start"], "tests_passed": repo["passed"], "entries_prod": prod["entries"]["count"], "entries_mode_prod": prod["entries"]["mode"]})
     write_csv(out / "alerts_by_repo.csv", per_repo)
     write_csv(out / "ground_truth_alerts.csv", gt_rows)
-    write_csv(out / "false_negatives.csv", fn_rows)
     write_csv(out / "confusion.csv", [{"label_tests": l, "executed": e, "count": conf[(l, e)]} for l in ("reachable", "unknown", "unreachable") for e in ("executed", "not_executed")])
 
     tot = {k: sum(r[k] for r in per_repo) for k in ("osv_scanner_alerts", "reachscan_alerts", "mapped", "reachable", "unknown", "not_applicable", "unreachable",
@@ -308,10 +234,47 @@ def evaluate(out: Path) -> dict:
                     z += 1
                     y += tl[k] in ("reachable", "unknown")
                     ys += tl[k] == "reachable"
+                    if tl[k] == "unreachable" and name in FN_CONFIGS:
+                        basis_tests = {kk: b for kk, _l, b in scan["modes"]["tests"]["variants"][name]}[k]
+                        fn_rows.append({"config": name, "repo": d["repo"]["full_name"], "alert": k, "package": a["package"], "version": a["version"],
+                                        "symbols": ";".join(f"{s['module']}:{s['qualname']}" for s, t in ex["syms"] if t == "executed"),
+                                        "basis": basis_tests, "tier": a["mapping"]["tier"], "root_cause": "", "evidence": ""})
         abl.append({"config": name, "weak": weak, "hazards": haz, "symbols": symbols, "tiers": tiers, "osv_scanner_alerts": A_tot, "kept_prod": kept,
                     "unknown_prod": n_unknown_prod, "reduction_X": round(1 - kept / A_tot, 4) if A_tot else None, "V": v, "Z": z, "Y": y, "Y_strict": ys,
                     "recall_Y_over_Z": round(y / z, 4) if z else None})
     write_csv(out / "ablations.csv", abl)
+    write_csv(out / "false_negatives.csv", fn_rows)
+
+    # ---------------- function-level soundness of the call graph on the dependencies (test entries): every dependency function
+    # a test executed ought to be reached; the misses are classified (sampled) by eval/classify_fn.py
+    fs_rows, miss_pool = [], []
+    for d in data:
+        df = d["scan"].get("dependency_functions")
+        if not df:
+            continue
+        # The test runner itself is executed by every run and is called by nobody in the project: not a call-graph miss.
+        harness = {p for p in df["by_package"] if HARNESS.match(p)}
+        h_exec = sum(df["by_package"][p][0] for p in harness)
+        df = {**df, "executed": df["executed"] - h_exec, "reached_firm": df["reached_firm"] - sum(df["by_package"][p][1] for p in harness),
+              "reached_firm_or_weak": df["reached_firm_or_weak"] - sum(df["by_package"][p][2] for p in harness),
+              "missed": [m for m in df["missed"] if m[0] not in harness]}
+        fs_rows.append({"repo": d["repo"]["full_name"], "executed_dependency_functions": df["executed"], "reached_firm": df["reached_firm"],
+                        "reached_firm_or_weak": df["reached_firm_or_weak"], "missed": len(df["missed"]),
+                        "recall_firm_or_weak": round(df["reached_firm_or_weak"] / df["executed"], 4) if df["executed"] else None,
+                        "recall_firm": round(df["reached_firm"] / df["executed"], 4) if df["executed"] else None,
+                        "missed_in_reached_module": sum(1 for m in df["missed"] if m[4]), "missed_module_not_reached": sum(1 for m in df["missed"] if not m[4]),
+                        "files_changed_skipped": df["files_changed"], "harness_functions_excluded": h_exec})
+        for name, version, mod, q, mod_reached in df["missed"]:
+            miss_pool.append({"config": "function-level", "repo": d["repo"]["full_name"], "alert": "", "package": name, "version": version,
+                              "symbols": f"{mod}:{q}", "basis": "no-path" if mod_reached else "module-not-imported", "tier": "", "root_cause": "", "evidence": ""})
+    if fs_rows:
+        tot_fs = {k: sum(r[k] for r in fs_rows) for k in ("executed_dependency_functions", "reached_firm", "reached_firm_or_weak", "missed", "missed_in_reached_module", "missed_module_not_reached", "harness_functions_excluded")}
+        write_csv(out / "function_soundness.csv", fs_rows + [{"repo": "POOLED", **tot_fs, "recall_firm_or_weak": round(tot_fs["reached_firm_or_weak"] / max(1, tot_fs["executed_dependency_functions"]), 4),
+                                                           "recall_firm": round(tot_fs["reached_firm"] / max(1, tot_fs["executed_dependency_functions"]), 4)}])
+        sample = rng.sample(miss_pool, min(600, len(miss_pool)))
+        write_csv(out / "function_misses_sample.csv", sample)
+    else:
+        tot_fs = {}
 
     # ---------------- E7 timing and E1 on the corpus
     trows = []
@@ -343,7 +306,9 @@ def evaluate(out: Path) -> dict:
         "V": tot["verifiable"], "Z": Zt, "Y": Yt, "Y_strict": Yst,
         "recall_Y_over_Z": round(Yt / Zt, 4) if Zt else None, "recall_ci95": [round(zlo, 4), round(zhi, 4)],
         "recall_strict": round(Yst / Zt, 4) if Zt else None, "recall_strict_ci95": [round(slo, 4), round(shi, 4)],
-        "false_negatives": len(fn_rows), "precision_reachable_lower_bound": round(prec_lb, 4) if prec_lb is not None else None,
+        "false_negatives": sum(r["config"] == "default" for r in fn_rows), "false_negatives_hazards_off": sum(r["config"] == "hazards=off" for r in fn_rows), "precision_reachable_lower_bound": round(prec_lb, 4) if prec_lb is not None else None,
+        "function_level": ({**tot_fs, "recall_firm_or_weak": round(tot_fs["reached_firm_or_weak"] / max(1, tot_fs["executed_dependency_functions"]), 4),
+                            "recall_firm": round(tot_fs["reached_firm"] / max(1, tot_fs["executed_dependency_functions"]), 4)} if tot_fs else None),
         "parity_equal_vulnerable_pins": f"{n_equal} of {len(par)}", "parity_share": round(n_equal / len(par), 4) if par else None,
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=1))

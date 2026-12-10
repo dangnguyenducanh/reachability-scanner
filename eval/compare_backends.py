@@ -36,7 +36,7 @@ from reachscan.sources import Sources  # noqa: E402
 from reachscan.symbols import function_spans, parse  # noqa: E402
 
 TEST_PATH = ("test", "tests", "testing", "conftest", "test_")
-LIMIT_S = 600
+LIMIT_S = 400
 
 
 def is_test_module(mod: str) -> bool:

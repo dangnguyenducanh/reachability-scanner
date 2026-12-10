@@ -1,4 +1,5 @@
 """Unit tests of the evaluation helpers: they decide every number in the README, so each rule gets a case that fails if it breaks."""
+
 import gzip
 import json
 import sys
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "eval"))
 
 import evaluate as ev  # noqa: E402
+import truth as tr  # noqa: E402
 import ground_truth as gt  # noqa: E402
 import scan_corpus as sc  # noqa: E402
 import select_repos as sel  # noqa: E402
@@ -33,13 +35,13 @@ def test_body_lines_skip_def_decorator_and_docstring():
                 return y
         ''')
     fn = function_spans(parse(src))[0].node
-    assert ev.body_lines(fn) == {4, 5, 6}          # not 1 (decorator), 2 (def), 3 (docstring)
+    assert tr.body_lines(fn) == {4, 5, 6}          # not 1 (decorator), 2 (def), 3 (docstring)
 
 
 def _truth(tmp_path, monkeypatch, lines, sha=None, src="def f():\n    return 1\n\ndef g():\n    return 2\n"):
     """A fake repository with one installed module `pkg.mod` in the package cache and given executed lines."""
-    monkeypatch.setattr(ev, "DATA", tmp_path / "data")
-    monkeypatch.setattr(ev, "PKGSRC", tmp_path / "pkgsrc")
+    monkeypatch.setattr(tr, "DATA", tmp_path / "data")
+    monkeypatch.setattr(tr, "PKGSRC", tmp_path / "pkgsrc")
     dest = tmp_path / "pkgsrc" / "pkg" / "1.0"
     (dest / "pkg").mkdir(parents=True, exist_ok=True)
     (dest / "pkg" / "__init__.py").write_text("")
@@ -51,7 +53,7 @@ def _truth(tmp_path, monkeypatch, lines, sha=None, src="def f():\n    return 1\n
     out.mkdir(parents=True, exist_ok=True)
     with gzip.open(out / "executed.json.gz", "wt") as f:
         json.dump({"lines": {"site:pkg/mod.py": lines} if lines is not None else {}, "sha": {"site:pkg/mod.py": sha or real}}, f)
-    return ev.Truth("r")
+    return tr.Truth("r")
 
 
 def test_symbol_executed_only_when_a_body_line_ran(tmp_path, monkeypatch):
@@ -126,3 +128,15 @@ def test_write_pins_drops_marker_false_pins(tmp_path):
 def test_heavy_wheels_are_recognised():
     assert gt.HEAVY.match("torch==2.5.1") and gt.HEAVY.match("nvidia-cudnn-cu12==9.1") and not gt.HEAVY.match("torchaudio-nope==1")
     assert not gt.HEAVY.match("requests==2.31.0")
+
+
+def test_dependency_function_soundness_counts_executed_functions_the_graph_missed(tmp_path, monkeypatch):
+    t = _truth(tmp_path, monkeypatch, [2, 5])           # the bodies of both f (line 2) and g (line 5) ran
+
+    class CG:
+        firm = {("pkg.mod", "f")}
+        weak = {("pkg.mod", "f")}
+
+    r = tr.dependency_functions(t, [("pkg", "1.0")], CG)
+    assert (r["executed"], r["reached_firm"], r["reached_firm_or_weak"]) == (2, 1, 1)
+    assert r["missed"] == [["pkg", "1.0", "pkg.mod", "g", False]]     # g ran in a test but no edge leads to it

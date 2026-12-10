@@ -23,10 +23,11 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "eval"))
 
 import run_osv_scanner  # noqa: E402
+from truth import Truth, dependency_functions  # noqa: E402
 from reachscan import report as rep  # noqa: E402
 from reachscan.fixes import Fixes  # noqa: E402
 from reachscan.inventory import read_inventory  # noqa: E402
-from reachscan.label import label_alerts  # noqa: E402
+from reachscan.label import installed, label_alerts  # noqa: E402
 from reachscan.osv import Osv  # noqa: E402
 from reachscan.sources import Sources  # noqa: E402
 
@@ -124,6 +125,9 @@ def scan_repo(entry: dict) -> dict:
                               "wall_s": round(wall, 2), "load_start": round(load0, 1), "load_end": round(os.getloadavg()[0], 1),
                               "graph": {k: v for k, v in gstats.items() if k != "unavailable"}, "unavailable": gstats.get("unavailable", {}),
                               "alerts": alerts, "variants": variants}
+        if mode == "tests" and (ROOT / "data" / "gt" / id_ / "executed.json.gz").exists():
+            live = [(p.name, p.version) for p in inv.packages if installed(p.markers)]
+            res["dependency_functions"] = dependency_functions(Truth(id_), live, keep["cg"])
         keep.clear()
         print(f"  {entry['full_name']} {mode}: entries={entries['count']} wall={wall:.1f}s graph={gstats.get('nodes')} nodes", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)

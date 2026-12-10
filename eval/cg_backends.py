@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import resource
 import shutil
 import subprocess
 import tempfile
@@ -50,7 +51,9 @@ def run_backend(name: str, roots: list[Path], entry_files: list[str], timeout: i
         t0 = time.perf_counter()
         try:
             p = subprocess.run(_cmd(name, out, entry_files), cwd=tree, capture_output=True, text=True, timeout=timeout,
-                               env={**os.environ, "PYTHONNOUSERSITE": "1"})
+                               env={**os.environ, "PYTHONNOUSERSITE": "1"},
+                               # shared host: a runaway analysis must not take more than 6 GB (project cap 12 GB)
+                               preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (6 << 30, 6 << 30)))
         except subprocess.TimeoutExpired:
             return {"ok": False, "seconds": float(timeout), "edges": {}, "error": f"timeout after {timeout}s"}
         secs = time.perf_counter() - t0
