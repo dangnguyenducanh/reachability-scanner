@@ -1,0 +1,284 @@
+{
+  "_comment": "Expected vulnerable symbols, written by reading each fix commit's diff (git diff -U0 against the first parent) and its old-side file, not by running the extractor. 'version' is the newest affected version OSV lists, whose wheel/sdist is the 'installed' side. '<module>' = a changed line outside any function (module level or class body).",
+  "advisories": [
+    {
+      "id": "GHSA-q2x7-8rv6-6q7h",
+      "package": "jinja2",
+      "version": "3.1.4",
+      "expected": [
+        "jinja2.sandbox:inspect_format_method",
+        "jinja2.sandbox:SandboxedEnvironment.getitem",
+        "jinja2.sandbox:SandboxedEnvironment.getattr",
+        "jinja2.sandbox:SandboxedEnvironment.format_string",
+        "jinja2.sandbox:SandboxedEnvironment.call"
+      ],
+      "notes": "module function deleted; two insertions inside getitem/getattr; format_string rewritten; call loses its format branch; the import insertion at module level maps to nothing"
+    },
+    {
+      "id": "GHSA-h5c8-rqwp-cp95",
+      "package": "jinja2",
+      "version": "3.1.2",
+      "expected": [
+        "jinja2.filters:do_xmlattr"
+      ],
+      "notes": "docstring edits and the real change are all in do_xmlattr; the new module-level regex is an insertion between functions"
+    },
+    {
+      "id": "GHSA-g3rq-g295-4j3m",
+      "package": "jinja2",
+      "version": "2.11.2",
+      "expected": [
+        "jinja2.utils:urlize",
+        "jinja2.utils:<module>"
+      ],
+      "notes": "regex constants deleted at module level; urlize body rewritten"
+    },
+    {
+      "id": "GHSA-9wx4-h78v-vm56",
+      "package": "requests",
+      "version": "2.31.0",
+      "expected": [
+        "requests.adapters:HTTPAdapter.send"
+      ],
+      "notes": "new function and new method are insertions between definitions; only the call in send changes an old line"
+    },
+    {
+      "id": "GHSA-x84v-xcm2-53pg",
+      "package": "requests",
+      "version": "2.19.1",
+      "expected": [
+        "requests.sessions:SessionRedirectMixin.rebuild_auth"
+      ],
+      "notes": "should_strip_auth is new (insertion after get_redirect_target); rebuild_auth changed"
+    },
+    {
+      "id": "GHSA-48p4-8xcf-vxj5",
+      "package": "urllib3",
+      "version": "2.4.0",
+      "expected": [
+        "urllib3.contrib.emscripten.fetch:send_jspi_request"
+      ],
+      "notes": "insertion inside send_jspi_request; _is_node_js is a new function after has_jspi"
+    },
+    {
+      "id": "GHSA-hxm8-2xgr-2p9m",
+      "package": "pyjwt",
+      "version": "2.13.0",
+      "expected": [
+        "jwt.api_jws:PyJWS._load"
+      ],
+      "notes": "three try/except blocks replaced inside _load; new staticmethod and constant are insertions"
+    },
+    {
+      "id": "GHSA-f2ff-p2ww-7p4p",
+      "package": "sqlparse",
+      "version": "0.5.5",
+      "expected": [
+        "sqlparse.engine.grouping:group_comments"
+      ],
+      "notes": "one hunk inside group_comments"
+    },
+    {
+      "id": "GHSA-rrm6-wvj7-cwh2",
+      "package": "sqlparse",
+      "version": "0.4.3",
+      "expected": [
+        "sqlparse.keywords:<module>",
+        "sqlparse.lexer:<module>"
+      ],
+      "notes": "two commits; both change regex tuples in module-level / class-body tables (Lexer.tokens), no function"
+    },
+    {
+      "id": "GHSA-3496-9g83-7v6x",
+      "package": "sqlparse",
+      "version": "0.5.5",
+      "expected": [
+        "sqlparse.filters.output:OutputPythonFilter._process",
+        "sqlparse.filters.output:OutputPHPFilter._process"
+      ],
+      "notes": "one hunk in each filter's _process"
+    },
+    {
+      "id": "GHSA-2c2j-9gv5-cj73",
+      "package": "starlette",
+      "version": "0.47.1",
+      "expected": [
+        "starlette.datastructures:UploadFile.__init__",
+        "starlette.datastructures:UploadFile.write"
+      ],
+      "notes": "_will_roll is a new method after _in_memory (insertion at method indent, not inside it)"
+    },
+    {
+      "id": "GHSA-f96h-pmfr-66vw",
+      "package": "starlette",
+      "version": "0.39.2",
+      "expected": [
+        "starlette.formparsers:<module>",
+        "starlette.formparsers:_user_safe_decode",
+        "starlette.formparsers:MultiPartParser.on_part_data"
+      ],
+      "notes": "dataclass field and class attribute are class-body lines (module kind); _user_safe_decode signature; on_part_data body"
+    },
+    {
+      "id": "GHSA-q65m-pv3f-wr5r",
+      "package": "bleach",
+      "version": "3.1.0",
+      "expected": [
+        "bleach.html5lib_shim:BleachHTMLParser._parse"
+      ],
+      "notes": "the def line of _parse changes"
+    },
+    {
+      "id": "GHSA-fj7x-q9j7-g6q6",
+      "package": "black",
+      "version": "24.2.0",
+      "expected": [
+        "black.strings:<module>",
+        "black.strings:lines_with_leading_tabs_expanded"
+      ],
+      "notes": "a module-level regex constant is deleted; the function that used it is rewritten"
+    },
+    {
+      "id": "GHSA-5239-wwwm-4pmq",
+      "package": "pygments",
+      "version": "2.19.2",
+      "expected": [
+        "pygments.lexers.archetype:<module>"
+      ],
+      "notes": "regex strings inside the class-body token tables of AtomsLexer and AdlLexer, no method"
+    },
+    {
+      "id": "GHSA-pr2v-jx2c-wg9f",
+      "package": "tornado",
+      "version": "6.5.2",
+      "expected": [
+        "tornado.web:RequestHandler.set_status",
+        "tornado.web:RequestHandler.send_error",
+        "tornado.web:RequestHandler.write_error"
+      ],
+      "notes": "docstring-only hunks (set_status docstring, HTTPError class docstring) must not add HTTPError"
+    },
+    {
+      "id": "GHSA-3wq7-rqq7-wx6j",
+      "package": "aiohttp",
+      "version": "3.13.3",
+      "expected": [
+        "aiohttp.web_request:BaseRequest.post"
+      ],
+      "notes": "two hunks, both in post"
+    },
+    {
+      "id": "GHSA-xcgm-r5h9-7989",
+      "package": "aiohttp",
+      "version": "3.14.0",
+      "expected": [
+        "aiohttp._websocket.reader_py:WebSocketReader._handle_frame",
+        "aiohttp._websocket.reader_py:WebSocketReader._feed_data"
+      ],
+      "notes": "deletions in _handle_frame, insertions inside _feed_data"
+    },
+    {
+      "id": "GHSA-jm78-9fvv-mhgr",
+      "package": "gitpython",
+      "version": "3.1.57",
+      "expected": [
+        "git.config:GitConfigParser._assure_config_name_safe"
+      ],
+      "notes": "module-level constant is an insertion; the check is inserted inside _assure_config_name_safe"
+    },
+    {
+      "id": "GHSA-f8q4-jwww-x3wv",
+      "package": "paramiko",
+      "version": "2.10.0",
+      "expected": [
+        "paramiko.pkey:PKey._write_private_key_file"
+      ],
+      "notes": "one line replaced by several"
+    },
+    {
+      "id": "GHSA-p6h9-gw49-rqm4",
+      "package": "markdown2",
+      "version": "2.3.5",
+      "expected": [
+        "markdown2:Markdown._hash_html_spans"
+      ],
+      "notes": "line inside a function nested in _hash_html_spans folds into the outer method; _encode_incomplete_tags is new, inserted after a method"
+    },
+    {
+      "id": "GHSA-8h2j-cgx8-6xv7",
+      "package": "fastapi",
+      "version": "0.65.1",
+      "expected": [
+        "fastapi.routing:<module>",
+        "fastapi.routing:get_request_handler"
+      ],
+      "import_only": [
+        "fastapi.routing:<module>"
+      ],
+      "notes": "an import line is modified (module, import-only); edits inside the nested async app fold into get_request_handler"
+    },
+    {
+      "id": "GHSA-3pgj-pg6c-r5p7",
+      "package": "oauthlib",
+      "version": "3.2.1",
+      "expected": [
+        "oauthlib.uri_validate:<module>"
+      ],
+      "notes": "one module-level regex assignment"
+    },
+    {
+      "id": "GHSA-5rjg-fvgr-3xxf",
+      "package": "setuptools",
+      "version": "78.1.0",
+      "expected": [],
+      "notes": "old side (fix parent) has PackageIndex._resolve_download_filename with the doctests, but the newest affected release 78.1.0 has no such function (the same code is still inline in _download_url). Rule 5.4.7: a symbol missing in the installed version is dropped. First written as the old-side function; corrected after reading the installed source (grep found no such def).",
+      "expected_reason": "symbol_missing"
+    },
+    {
+      "id": "GHSA-v973-fxgf-6xhp",
+      "package": "mako",
+      "version": "1.2.1",
+      "expected": [
+        "mako.lexer:Lexer.match_tag_start"
+      ],
+      "notes": "regex and call restructured in match_tag_start"
+    },
+    {
+      "id": "GHSA-jfmj-5v4g-7637",
+      "package": "zipp",
+      "version": "3.19.0",
+      "expected": [
+        "zipp:<module>"
+      ],
+      "notes": "the class statement line of CompleteDirs changes; the new mix-in class is inserted code"
+    },
+    {
+      "id": "GHSA-29vq-49wr-vm6x",
+      "package": "werkzeug",
+      "version": "3.1.5",
+      "expected": [
+        "werkzeug.security:<module>",
+        "werkzeug.security:safe_join"
+      ],
+      "notes": "module-level _os_alt_seps comprehension edited; safe_join rewritten, docstring hunks included"
+    },
+    {
+      "id": "GHSA-68rp-wp8r-4726",
+      "package": "flask",
+      "version": "3.1.2",
+      "expected": [
+        "flask.app:Flask.process_response",
+        "flask.ctx:RequestContext.__init__",
+        "flask.ctx:RequestContext.copy",
+        "flask.ctx:RequestContext.push",
+        "flask.sessions:<module>",
+        "flask.sessions:SecureCookieSession.__init__",
+        "flask.sessions:SecureCookieSession.__getitem__",
+        "flask.sessions:SecureCookieSession.get",
+        "flask.sessions:SecureCookieSession.setdefault",
+        "flask.templating:_default_template_ctx_processor"
+      ],
+      "notes": "four files; class-body attributes in sessions.py are module kind; three methods are deleted in sessions.py; the `session` property in ctx.py is new (insertion between methods); templating docstring hunk dropped, line 35 changed"
+    }
+  ]
+}
