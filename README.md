@@ -1,12 +1,116 @@
 # reachscan
 
-A dependency vulnerability scanner for Python projects that checks whether the vulnerable code is reachable. It reads exact versions from `requirements.txt`, `poetry.lock` or `uv.lock`, asks OSV which advisories apply, finds the commit that fixed each advisory and takes the functions that commit changed as the vulnerable functions, then builds a call graph from the project's entry points into the installed dependencies and labels every advisory `reachable`, `unreachable` or `unknown`. `unknown` is never hidden. It is a CLI (table, JSON, SARIF) and a GitHub Action that comments on pull requests that add a reachable vulnerability.
+A reachability-aware dependency vulnerability scanner for Python projects: a CLI (table, JSON, SARIF) and a GitHub Action.
 
-I built it because a scanner like osv-scanner reports every advisory whose version range matches, most of which concern functions the project never runs, and developers learn to ignore the list. I wanted to find out how much of that list a call graph can honestly remove. The answer on 30 repositories is: less than I hoped, and almost none of it from the call graph itself. The table says exactly how much.
+## 1. Project Introduction
 
-## Results
+reachscan is a dependency vulnerability scanner for Python projects that checks whether the vulnerable code is reachable. It reads exact versions from `requirements.txt`, `poetry.lock` or `uv.lock`, asks OSV which advisories apply, finds the commit that fixed each advisory and takes the functions that commit changed as the vulnerable functions, then builds a call graph from the project's entry points into the installed dependencies and labels every advisory `reachable`, `unreachable` or `unknown`. `unknown` is never hidden. It is a CLI (table, JSON, SARIF) and a GitHub Action that comments on pull requests that add a reachable vulnerability.
 
-30 open-source Python repositories, chosen by a rule I wrote down before running anything (`corpus/`), compared with osv-scanner v2.7.1 on the same lockfiles. Ground truth is automatic: each repository's own test suite runs under `coverage` in an offline container, and "a test executed the vulnerable function" is a positive. Nothing was labelled by hand. Every row names the file it comes from; the commands are under [Reproduce](#reproduce).
+I built it because a scanner like osv-scanner reports every advisory whose version range matches, most of which concern functions the project never runs, and developers learn to ignore the list. I wanted to find out how much of that list a call graph can honestly remove. The answer on 30 repositories is: less than I hoped, and almost none of it from the call graph itself. The table in section 2 says exactly how much.
+
+## 2. Project Overview, Features and Results
+
+### Features
+
+- Reads exact pins from `requirements.txt`, `poetry.lock` or `uv.lock`; anything it cannot pin (`>=`, VCS, local path) is listed as skipped, not dropped.
+- Maps each OSV advisory to the functions its fix commit changed, then labels it `reachable` (with a witness path), `unreachable` or `unknown`.
+- Output as a table, JSON (witness path with file and line) or SARIF 2.1.0; `explain` prints the fix commit, the vulnerable function and the path from an entry point; `diff` compares a base and a head scan.
+- A GitHub Action that comments on pull requests that add a reachable vulnerability.
+
+```
+reachscan scan fixtures/sample-repo --cache-dir fixtures/cache --offline
+```
+
+```
+ID                       PACKAGE                LABEL          BASIS              SYMBOLS
+GHSA-cpwx-vrp4-4pq7      jinja2==3.1.2          reachable      symbol-path        jinja2.filters:do_attr
+GHSA-gmj6-6f8f-6699      jinja2==3.1.2          unknown        symbol-weak-path   jinja2.compiler:CodeGenerator.visit_FromImport
+GHSA-h5c8-rqwp-cp95      jinja2==3.1.2          reachable      symbol-path        jinja2.filters:do_xmlattr
+GHSA-h75v-3vvj-5mfj      jinja2==3.1.2          reachable      symbol-path        jinja2.filters:<module>, jinja2.filters:do_xmlattr
+GHSA-q2x7-8rv6-6q7h      jinja2==3.1.2          unknown        hazard:H2          jinja2.sandbox:SandboxedEnvironment.call, ...
+```
+
+`fixtures/cache` is a recorded cache of that project's OSV answers, fix commits and Jinja sources, so the command needs no network; without `--cache-dir` and `--offline` the tool asks osv.dev, fetches the fix commits from GitHub and the wheels from PyPI, and caches them under `~/.cache/reachscan`. `reachscan explain GHSA-cpwx-vrp4-4pq7 fixtures/sample-repo ...` prints the fix commit, the vulnerable function and the path from an entry point (`sample_app.cli:<module> -> sample_app.render:<module> -> jinja2:<module> -> ... -> jinja2.filters:do_attr`).
+
+Two things in that output are worth reading carefully. `do_attr` is the one the sample really calls. `do_xmlattr` is also `reachable` although the sample never uses that filter: Jinja puts every filter in a table when it is imported, so a call graph cannot tell which filter a template will call. I report it as reachable (the safe side) and the path shows why.
+
+Command line:
+
+```
+reachscan scan [PATH] [--lockfile FILE]... [--entries prod|tests|library] [--entry module:func]...
+               [--format table|json|sarif] [--output FILE] [--fail-on reachable|unknown|any|none]
+               [--cache-dir DIR] [--offline] [--refresh] [--show-all] [--jobs N]
+reachscan inventory [PATH] [--json]
+reachscan explain ALERT_ID [PATH]
+reachscan diff --base REF_OR_SCAN_JSON --head PATH_OR_SCAN_JSON [--include-unknown] [--format markdown|json]
+```
+
+Exit codes: 0 nothing at or above `--fail-on`, 1 alerts at or above it, 2 usage or parse error, 3 `--offline` and the cache has no answer. Entry points: `prod` (console scripts, `__main__`, Django and web handlers; default), `tests`, `library` (every public function; also the fallback when none is found, and the report says so).
+
+#### GitHub Action
+
+`action.yml` is a composite action; `examples/reachscan-pr.yml` is a workflow to copy. On a pull request it scans the base commit in a temporary git worktree and the head, lists the alerts that the head adds and that are `reachable` (with `fail-on: unknown`, also `unknown`), posts them as a comment with `gh pr comment`, writes the job summary, writes the head's SARIF for `github/codeql-action/upload-sarif`, and fails the job according to `fail-on`. The checkout needs `fetch-depth: 0` so that the base commit exists.
+
+What is tested: `tests/test_action.py` runs `action/entrypoint.py` against a git repository built by `fixtures/make_fixture.sh` (a base commit and two pull-request branches) with a faked event, offline and with a socket guard, and a fake `gh`: the comment names the advisory and shows the witness path, the exit code is 1, dry run (`REACHSCAN_DRY_RUN=1`) never calls `gh`, a base without a lockfile and a missing base commit are handled. What is not tested: the YAML run by GitHub itself, `actions/setup-python`, `actions/cache` and a real `gh` on a real pull request. I did not publish the Action.
+
+### Architecture
+
+```mermaid
+flowchart LR
+  L["lockfile<br/>requirements.txt / poetry.lock / uv.lock"] --> INV["inventory.py<br/>exact pins, markers"]
+  INV --> OSVC["osv.py<br/>OSV querybatch, alias groups, cache"]
+  OSVC --> FIX["fixes.py<br/>fix commit by plain git<br/>tiers T1 / T2 / T3"]
+  FIX --> SYM["symbols.py<br/>diff hunks to functions"]
+  INV --> SRC["sources.py<br/>unpack wheels / sdists, never import"]
+  SRC --> CG["callgraph.py<br/>firm and weak edges, hazards"]
+  PRJ["project source<br/>entrypoints.py"] --> CG
+  SYM --> LAB["label.py<br/>reachable / unknown / unreachable + witness path"]
+  CG --> LAB
+  LAB --> REP["report.py<br/>table, JSON, SARIF"]
+  LAB --> DIF["diffmode.py<br/>base vs head"]
+  DIF --> ACT["action/entrypoint.py<br/>PR comment, exit code"]
+  subgraph eval["evaluation (eval/), containers with no network"]
+    SEL["select_repos.py<br/>run_corpus.py"] --> GT["ground_truth.py<br/>tests under coverage"]
+    BASE["run_osv_scanner.py<br/>baseline"] --> EV["evaluate.py"]
+    GT --> EV
+  end
+  LAB --> EV
+```
+
+### Method
+
+1. **Inventory.** Exact pins only; anything I cannot pin (`>=`, VCS, local path) is listed as skipped, not dropped.
+2. **Advisories.** OSV's batch API, cached on disk; the server matches version ranges, as osv-scanner does. Advisories are grouped by alias, so a GHSA, a PYSEC and a CVE for the same bug count once.
+3. **Fix commit to vulnerable functions.** Three tiers: a git range in the record (T1), a commit URL in its references (T2), a pull-request URL resolved by searching the default branch (T3). Plain `git fetch` of that one commit, no API, no token. The functions of the pre-fix file that contain a changed line are the vulnerable symbols; they are looked up in the installed version (`verified`, `name-only`, or dropped as `symbol_missing`). If no commit or no Python function is found, the alert says why.
+4. **Call graph.** Built from the entry points over the project and the unpacked sources of every pin (nothing is installed or imported). Firm edges come from names and types I resolved; weak edges are guesses by method name. `reachable` needs a firm path; a weak-only path is `unknown`.
+5. **Labels.** `unreachable` is only said when no path exists and no hazard could bridge the gap: code chosen by a string at run time (dynamic import, `eval`, plugin lookup) turns `unreachable` into `unknown`. The first matching rule decides: marker false for CPython 3.12 on Linux, source unavailable or budget exceeded, no mapped function, firm path, weak path, hazard, no path.
+6. **Product.** Table, JSON (witness path with file and line), SARIF 2.1.0 (validated against the official schema in the tests), `explain`, `diff` and the Action.
+
+`docs/method.md` is the long form. `DESIGN.md` has the trade-offs and the known weak spots: the edge table, the list of constructs the graph does not model, why the hazard rule exists and what it costs.
+
+#### How I measured
+
+- **Corpus** (`corpus/repos.json`, frozen and committed before the first result, see `git log`). GitHub search (stars, activity, size) plus a seed list, then mechanical filters: a supported lockfile, at least 80 % of requirement lines pinned for `requirements.txt`, Python 3.12 compatible, at least 2 alert groups, at least 20 test functions, at least 90 % of the pins installable as wheels, at least 20 tests passing offline. 121 candidates were tried in containers; 30 were accepted, 37 were rejected as too heavy (torch, tensorflow, CUDA wheels: disk budget), 45 had fewer than 20 passing tests and 9 installed under 90 % (`corpus/selection_log.csv`). The corpus therefore has no GPU-framework projects.
+- **Baseline.** osv-scanner v2.7.1 on the same lockfile, release binary with the SHA-256 checked, `scan source --no-resolve`.
+- **Ground truth.** For each repository, the locked wheels are installed into a venv in a container; the repository's tests run in a second container (`--network none`, no capabilities, non-root, memory and pid limits) under `coverage`. A vulnerable function with an executed line is a positive. The test-runner packages (pytest, pluggy, coverage and a few more) are left out because every run executes them. A positive called `unreachable` is a certain error of the tool; a negative proves nothing, so precision can only be a lower bound.
+- **Metrics.** X = 1 − kept/osv-scanner alerts. V = alerts with a function symbol in repositories whose tests ran (1,492). Z = positives in V (76). Y = positives that `--entries tests` keeps; Y_strict = those labelled `reachable`. False negatives = positives labelled `unreachable`.
+
+### Repository layout
+
+```
+src/reachscan/    inventory, osv, fixes, symbols, sources, entrypoints, callgraph, label, report, diffmode, cli
+action.yml, action/entrypoint.py, examples/reachscan-pr.yml, .github/workflows/ci.yml
+fixtures/         sample projects, make_fixture.sh (base and pull-request branches), cache/ (recorded OSV, git and PyPI answers)
+tests/            unit tests, an 84-case call-graph micro-benchmark, a 28-advisory gold set, SARIF schema, Action
+eval/ corpus/ results/    evaluation scripts, the frozen corpus, every result file
+SPEC.md DESIGN.md PROGRESS.md docs/method.md
+```
+
+MIT licence. `fixtures/cache` contains unpacked sources of jinja2 3.1.2 (BSD-3-Clause) and markupsafe 2.1.3 (BSD-3-Clause) and `tests/data/sarif-schema-2.1.0.json` is the OASIS SARIF schema; both are test data.
+
+### Results
+
+30 open-source Python repositories, chosen by a rule I wrote down before running anything (`corpus/`), compared with osv-scanner v2.7.1 on the same lockfiles. Ground truth is automatic: each repository's own test suite runs under `coverage` in an offline container, and "a test executed the vulnerable function" is a positive. Nothing was labelled by hand. Every row names the file it comes from; the commands are under [Getting Started](#4-getting-started-setup-and-running-instructions).
 
 | | Result | File |
 |---|---|---|
@@ -71,87 +175,11 @@ Left: one bar per repository, sorted by osv-scanner alert count (number at the r
 
 </details>
 
-## Install and use
+### Benchmarks and measurements
 
-Python 3.11 or newer, no dependency except `packaging`. From a clone:
+Timings are in the "Cost" row of the results table (`results/alerts_by_repo.csv`, `results/timing.csv`, `results/timing_corpus.csv`). The ground-truth containers ran under `--network none` with memory and pid limits (see "How I measured"); the coverage tracer overhead is in `results/coverage_core.csv` (1.16x and 1.33x of plain pytest). The host was a shared machine: heavy work was pinned to cores 5 to 7 with `taskset -c 5-7`, and the load average was 23 to 76 during the per-repository scans (load per repository is in the per-repository table). Ratios are more reliable than seconds. A cold scan of the largest corpus project took 314 s, close to the 5 minutes I had set as a budget.
 
-```
-uv venv --python 3.13 .venv
-uv pip install --python .venv/bin/python -e '.[dev]'
-.venv/bin/reachscan scan fixtures/sample-repo --cache-dir fixtures/cache --offline
-```
-
-```
-ID                       PACKAGE                LABEL          BASIS              SYMBOLS
-GHSA-cpwx-vrp4-4pq7      jinja2==3.1.2          reachable      symbol-path        jinja2.filters:do_attr
-GHSA-gmj6-6f8f-6699      jinja2==3.1.2          unknown        symbol-weak-path   jinja2.compiler:CodeGenerator.visit_FromImport
-GHSA-h5c8-rqwp-cp95      jinja2==3.1.2          reachable      symbol-path        jinja2.filters:do_xmlattr
-GHSA-h75v-3vvj-5mfj      jinja2==3.1.2          reachable      symbol-path        jinja2.filters:<module>, jinja2.filters:do_xmlattr
-GHSA-q2x7-8rv6-6q7h      jinja2==3.1.2          unknown        hazard:H2          jinja2.sandbox:SandboxedEnvironment.call, ...
-```
-
-`fixtures/cache` is a recorded cache of that project's OSV answers, fix commits and Jinja sources, so the command needs no network; without `--cache-dir` and `--offline` the tool asks osv.dev, fetches the fix commits from GitHub and the wheels from PyPI, and caches them under `~/.cache/reachscan`. `reachscan explain GHSA-cpwx-vrp4-4pq7 fixtures/sample-repo ...` prints the fix commit, the vulnerable function and the path from an entry point (`sample_app.cli:<module> -> sample_app.render:<module> -> jinja2:<module> -> ... -> jinja2.filters:do_attr`).
-
-Two things in that output are worth reading carefully. `do_attr` is the one the sample really calls. `do_xmlattr` is also `reachable` although the sample never uses that filter: Jinja puts every filter in a table when it is imported, so a call graph cannot tell which filter a template will call. I report it as reachable (the safe side) and the path shows why.
-
-```
-reachscan scan [PATH] [--lockfile FILE]... [--entries prod|tests|library] [--entry module:func]...
-               [--format table|json|sarif] [--output FILE] [--fail-on reachable|unknown|any|none]
-               [--cache-dir DIR] [--offline] [--refresh] [--show-all] [--jobs N]
-reachscan inventory [PATH] [--json]
-reachscan explain ALERT_ID [PATH]
-reachscan diff --base REF_OR_SCAN_JSON --head PATH_OR_SCAN_JSON [--include-unknown] [--format markdown|json]
-```
-
-Exit codes: 0 nothing at or above `--fail-on`, 1 alerts at or above it, 2 usage or parse error, 3 `--offline` and the cache has no answer. Entry points: `prod` (console scripts, `__main__`, Django and web handlers; default), `tests`, `library` (every public function; also the fallback when none is found, and the report says so).
-
-### GitHub Action
-
-`action.yml` is a composite action; `examples/reachscan-pr.yml` is a workflow to copy. On a pull request it scans the base commit in a temporary git worktree and the head, lists the alerts that the head adds and that are `reachable` (with `fail-on: unknown`, also `unknown`), posts them as a comment with `gh pr comment`, writes the job summary, writes the head's SARIF for `github/codeql-action/upload-sarif`, and fails the job according to `fail-on`. The checkout needs `fetch-depth: 0` so that the base commit exists.
-
-What is tested: `tests/test_action.py` runs `action/entrypoint.py` against a git repository built by `fixtures/make_fixture.sh` (a base commit and two pull-request branches) with a faked event, offline and with a socket guard, and a fake `gh`: the comment names the advisory and shows the witness path, the exit code is 1, dry run (`REACHSCAN_DRY_RUN=1`) never calls `gh`, a base without a lockfile and a missing base commit are handled. What is not tested: the YAML run by GitHub itself, `actions/setup-python`, `actions/cache` and a real `gh` on a real pull request. I did not publish the Action.
-
-## How it works
-
-```mermaid
-flowchart LR
-  L["lockfile<br/>requirements.txt / poetry.lock / uv.lock"] --> INV["inventory.py<br/>exact pins, markers"]
-  INV --> OSVC["osv.py<br/>OSV querybatch, alias groups, cache"]
-  OSVC --> FIX["fixes.py<br/>fix commit by plain git<br/>tiers T1 / T2 / T3"]
-  FIX --> SYM["symbols.py<br/>diff hunks to functions"]
-  INV --> SRC["sources.py<br/>unpack wheels / sdists, never import"]
-  SRC --> CG["callgraph.py<br/>firm and weak edges, hazards"]
-  PRJ["project source<br/>entrypoints.py"] --> CG
-  SYM --> LAB["label.py<br/>reachable / unknown / unreachable + witness path"]
-  CG --> LAB
-  LAB --> REP["report.py<br/>table, JSON, SARIF"]
-  LAB --> DIF["diffmode.py<br/>base vs head"]
-  DIF --> ACT["action/entrypoint.py<br/>PR comment, exit code"]
-  subgraph eval["evaluation (eval/), containers with no network"]
-    SEL["select_repos.py<br/>run_corpus.py"] --> GT["ground_truth.py<br/>tests under coverage"]
-    BASE["run_osv_scanner.py<br/>baseline"] --> EV["evaluate.py"]
-    GT --> EV
-  end
-  LAB --> EV
-```
-
-1. **Inventory.** Exact pins only; anything I cannot pin (`>=`, VCS, local path) is listed as skipped, not dropped.
-2. **Advisories.** OSV's batch API, cached on disk; the server matches version ranges, as osv-scanner does. Advisories are grouped by alias, so a GHSA, a PYSEC and a CVE for the same bug count once.
-3. **Fix commit to vulnerable functions.** Three tiers: a git range in the record (T1), a commit URL in its references (T2), a pull-request URL resolved by searching the default branch (T3). Plain `git fetch` of that one commit, no API, no token. The functions of the pre-fix file that contain a changed line are the vulnerable symbols; they are looked up in the installed version (`verified`, `name-only`, or dropped as `symbol_missing`). If no commit or no Python function is found, the alert says why.
-4. **Call graph.** Built from the entry points over the project and the unpacked sources of every pin (nothing is installed or imported). Firm edges come from names and types I resolved; weak edges are guesses by method name. `reachable` needs a firm path; a weak-only path is `unknown`.
-5. **Labels.** `unreachable` is only said when no path exists and no hazard could bridge the gap: code chosen by a string at run time (dynamic import, `eval`, plugin lookup) turns `unreachable` into `unknown`. The first matching rule decides: marker false for CPython 3.12 on Linux, source unavailable or budget exceeded, no mapped function, firm path, weak path, hazard, no path.
-6. **Product.** Table, JSON (witness path with file and line), SARIF 2.1.0 (validated against the official schema in the tests), `explain`, `diff` and the Action.
-
-`docs/method.md` is the long form. `DESIGN.md` has the trade-offs and the known weak spots: the edge table, the list of constructs the graph does not model, why the hazard rule exists and what it costs.
-
-## How I measured
-
-- **Corpus** (`corpus/repos.json`, frozen and committed before the first result, see `git log`). GitHub search (stars, activity, size) plus a seed list, then mechanical filters: a supported lockfile, at least 80 % of requirement lines pinned for `requirements.txt`, Python 3.12 compatible, at least 2 alert groups, at least 20 test functions, at least 90 % of the pins installable as wheels, at least 20 tests passing offline. 121 candidates were tried in containers; 30 were accepted, 37 were rejected as too heavy (torch, tensorflow, CUDA wheels: disk budget), 45 had fewer than 20 passing tests and 9 installed under 90 % (`corpus/selection_log.csv`). The corpus therefore has no GPU-framework projects.
-- **Baseline.** osv-scanner v2.7.1 on the same lockfile, release binary with the SHA-256 checked, `scan source --no-resolve`.
-- **Ground truth.** For each repository, the locked wheels are installed into a venv in a container; the repository's tests run in a second container (`--network none`, no capabilities, non-root, memory and pid limits) under `coverage`. A vulnerable function with an executed line is a positive. The test-runner packages (pytest, pluggy, coverage and a few more) are left out because every run executes them. A positive called `unreachable` is a certain error of the tool; a negative proves nothing, so precision can only be a lower bound.
-- **Metrics.** X = 1 − kept/osv-scanner alerts. V = alerts with a function symbol in repositories whose tests ran (1,492). Z = positives in V (76). Y = positives that `--entries tests` keeps; Y_strict = those labelled `reachable`. False negatives = positives labelled `unreachable`.
-
-## What didn't work
+### What didn't work
 
 - **The call graph removes almost nothing by itself.** 1 alert of 2,474 (0.04 points). I expected tens of percent. Of the reduction, 8.0 points are markers and 9.2 points are packages nobody imports. `results/summary.json`.
 - **The hazard rule hides most of the possible reduction.** One `eval` or one `importlib.import_module(name_from_env)` in a project makes every dependency that nothing imports `unknown`: 1,087 of 1,593 unknown alerts. With the rule off X is 61.2 % and 801 alerts with a function symbol are called `unreachable` that no test executed. I kept the cautious default because tests under-approximate what a plugin or an environment variable does in production; the corpus has no positive that needed the rule, but 76 positives are a small sample. `results/ablations.csv`.
@@ -165,11 +193,31 @@ flowchart LR
 - **A different coverage tracer changes what runs.** `COVERAGE_CORE=sysmon` was faster but turned 956 passing tests into 954 plus 2 failures on rich. I kept the default core (1.16x and 1.33x of plain pytest). `results/coverage_core.csv`.
 - **Z fell from 83 to 76** when I noticed that 7 of the first positives were pytest itself, which every run executes. They are excluded now.
 
-## Reproduce
+## 3. Tech Stack, APIs, and Other Resources
 
-Needs `git`, `uv`, Docker for the ground truth, and network access to osv.dev, github.com, pypi.org and files.pythonhosted.org. I pinned heavy work to 3 cores with `taskset -c 5-7`; that is optional.
+- **Languages and libraries.** Python 3.11 or newer; the product depends on one third-party package, `packaging`, and otherwise the standard library (`urllib`, `tomllib`, `ast`, `zipfile`, `tarfile`). Tests use `pytest` and `jsonschema`; the evaluation scripts use `coverage` 7.18.0, `matplotlib` and `pandas`.
+- **Tools.** `uv` for environments, `git` to fetch fix commits, Docker for the ground-truth runs, and a GitHub composite action (`action.yml`) with `gh pr comment`.
+- **External services.** osv.dev (advisories), github.com (fix commits, the GitHub search used to select repositories, the osv-scanner release download), pypi.org and files.pythonhosted.org (wheels and sdists, which are unpacked and never imported).
+- **Data.**
+  - The corpus: 30 open-source Python repositories (3,172 pins), listed with their frozen commits in `corpus/repos.json`. The repositories are fetched from GitHub by `eval/fetch_corpus.py`; their code is not redistributed here and each keeps its own licence.
+  - OSV advisories: read from osv.dev at run time, plus the OSV PyPI dump (8,455 advisory groups) for the mapping-coverage measurement. They are not redistributed; the only recorded answers in the repository are the small ones the tests use (`fixtures/cache`, `tests/data`), and the advisory data keeps its own licence.
+  - `tests/data/sarif-schema-2.1.0.json` is the SARIF 2.1.0 JSON schema from the OASIS SARIF technical committee (SHA-256 in `tests/data/README.md`); it is used only by `tests/test_sarif.py`.
+  - `fixtures/cache` contains unpacked sources of jinja2 3.1.2 and markupsafe 2.1.3 (both BSD-3-Clause), used as test data.
+- **Prior work I compare against or build on.**
+  - osv-scanner v2.7.1: the baseline, a release binary with the SHA-256 checked, run as `scan source --no-resolve`; OSV does the version-range matching in both tools.
+  - JARVIS (`jarviscg==0.1.0rc7`) and PyCG 0.0.8: published Python call-graph tools, compared in `results/backends.csv` and `results/backends_micro_summary.csv`; my own call graph is separate code.
+  - `coverage` as the tracer for the automatic ground truth.
+  - SARIF 2.1.0 for the report format.
 
-Tests and the demo (a few seconds, no network):
+## 4. Getting Started: Setup and Running Instructions
+
+### Prerequisites
+
+Python 3.11 or newer, `git` and `uv`. The scanner itself has no dependency except `packaging`. For the evaluation you also need Docker for the ground truth and network access to osv.dev, github.com, pypi.org and files.pythonhosted.org. I pinned heavy work to 3 cores with `taskset -c 5-7`; that is optional.
+
+### Install, run the tests and the demo
+
+Tests and the demo take a few seconds and need no network:
 
 ```
 git clone https://github.com/dangnguyenducanh/reachability-scanner.git
@@ -180,6 +228,10 @@ uv pip install --python .venv/bin/python -e '.[dev,eval]'
 .venv/bin/reachscan scan fixtures/sample-repo --cache-dir fixtures/cache --offline --format sarif
 .venv/bin/python eval/action_demo.py results/action_demo.md        # the Action on its fixture
 ```
+
+Without `--cache-dir` and `--offline` the tool asks osv.dev, fetches the fix commits from GitHub and the wheels from PyPI, and caches them under `~/.cache/reachscan`.
+
+### Reproduce the results
 
 The evaluation (hours). `corpus/repos.json` holds the 30 accepted repositories at their frozen commits; `fetch_corpus.py` checks exactly those out. (`eval/select_repos.py` and `eval/run_corpus.py` re-run the selection itself, but `probe` resolves today's HEAD of every candidate, so that builds a different corpus.)
 
@@ -203,7 +255,25 @@ sh eval/build_backend_venvs.sh                                 # JARVIS and PyCG
 
 `PROGRESS.md` has the exact commands and numbers of each step, including the E1 mapping coverage run (`eval/mapping_coverage.py --sample 300`, about 17 minutes cold) and the fixture parity run (`eval/parity.py`). A re-run will give slightly different numbers: OSV and PyPI change, and the timings depend on the host (mine was a shared machine at load average 23 to 79).
 
-## Limits
+## 5. How to Contribute and Report Issues
+
+Open issues and pull requests on https://github.com/dangnguyenducanh/reachability-scanner.
+
+Before opening a pull request, run the test suite from the repository root; it is the same command the CI workflow (`.github/workflows/ci.yml`) runs on Python 3.11 and 3.13:
+
+```
+.venv/bin/python -m pytest -q
+```
+
+The repository has no separate linter configuration. If a change touches a number in this README, it should still match the file under `results/` that produced it.
+
+This is a security tool, so report a vulnerability in reachscan itself privately through GitHub security advisories ("Report a vulnerability" on the repository's Security tab), not in a public issue.
+
+## 6. Conclusion and License
+
+On this corpus reachscan removes about a sixth of osv-scanner's alerts, nearly all by checking markers and imports, which a lockfile reader could do without a call graph. The call graph's contribution is on the other side: it labels 454 alerts `reachable` with a witness path, and in the 76 cases where a test executed the vulnerable function it never said `unreachable`. The "kept 76 of 76" figure is mostly the work of `unknown`: the call graph alone found 71. How much is removed depends mostly on the hazard rule (9 % to 61 %), and I kept the cautious default.
+
+### Limits
 
 - **Python is dynamic.** The graph does not model descriptors other than `property`, metaclasses, `singledispatch`, `__getattr__` forwarding, monkey-patching, `exec`-defined code, instance attributes assigned outside `__init__`, or return values through several unannotated calls. C extensions and the standard library are leaves. Whatever I miss turns into `unknown` or into a missed edge; the list is in `DESIGN.md` section 8.
 - **Only what a fix commit changed is "vulnerable".** A fix that adds a check in a caller, renames the function, touches only C code or has no public commit is invisible or unmapped; unmapped alerts stay `unknown` when the package is imported.
@@ -212,18 +282,8 @@ sh eval/build_backend_venvs.sh                                 # JARVIS and PyCG
 - **X depends on the hazard rule** (9 % to 61 %), and I chose the default for soundness, not for the headline.
 - **Environment.** Pins are assumed installed on CPython 3.12 on Linux x86-64; markers are evaluated for that. Sdist-only dependencies use a layout guess (`src/`, `lib/`, else the top directory).
 - **Not supported:** `Pipfile.lock`, `pdm.lock`, `pylock.toml`; a first run without network (there is no offline matcher against the OSV dump: it exits with code 3); other languages.
-- **Timing** was measured at host load 23 to 76 on shared cores; ratios are more reliable than seconds. A cold scan of the largest corpus project took 314 s, close to the 5 minutes I had set as a budget.
-- **The Action** has not been run on GitHub (see above).
+- **The Action** has not been run on GitHub (see section 2).
 
-## Layout
+### License
 
-```
-src/reachscan/    inventory, osv, fixes, symbols, sources, entrypoints, callgraph, label, report, diffmode, cli
-action.yml, action/entrypoint.py, examples/reachscan-pr.yml, .github/workflows/ci.yml
-fixtures/         sample projects, make_fixture.sh (base and pull-request branches), cache/ (recorded OSV, git and PyPI answers)
-tests/            unit tests, an 84-case call-graph micro-benchmark, a 28-advisory gold set, SARIF schema, Action
-eval/ corpus/ results/    evaluation scripts, the frozen corpus, every result file
-SPEC.md DESIGN.md PROGRESS.md docs/method.md
-```
-
-MIT licence. `fixtures/cache` contains unpacked sources of jinja2 3.1.2 (BSD-3-Clause) and markupsafe 2.1.3 (BSD-3-Clause) and `tests/data/sarif-schema-2.1.0.json` is the OASIS SARIF schema; both are test data.
+MIT, see [LICENSE](LICENSE). Third-party data and code keeps its own licence: `fixtures/cache` contains unpacked sources of jinja2 3.1.2 (BSD-3-Clause) and markupsafe 2.1.3 (BSD-3-Clause), and `tests/data/sarif-schema-2.1.0.json` is the OASIS SARIF schema; both are test data.

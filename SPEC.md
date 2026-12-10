@@ -4,7 +4,7 @@ Reachability-aware dependency vulnerability scanner for Python projects.
 Status: contract for the build. Section 15 splits the work into build steps.
 Written 2026-12-10. All numbers marked "(measured)" were measured on this host while writing this spec; every other number is a target, not a result.
 
-## 1. Goal and interview story
+## 1. Goal and short explanation
 
 **Problem.** A dependency scanner such as osv-scanner reports every advisory whose affected version range contains a locked version. Most of those advisories concern functions the project never executes, so developers learn to ignore the list. Deciding whether the vulnerable code is reachable is the missing step.
 
@@ -17,7 +17,7 @@ Written 2026-12-10. All numbers marked "(measured)" were measured on this host w
 
 **How I know it works.** I run it on 30 open-source Python repositories chosen by a written rule, run the repositories' own test suites under `coverage` in an isolated container, and treat "a test executed the vulnerable function" as automatic ground truth. I compare against osv-scanner on identical lockfiles. No label is checked by hand.
 
-**Interview story (one minute).** "Scanners tell you a version is in range, not whether your code can reach the bug. I derive the vulnerable functions from the upstream fix commit, build a call graph from your entry points through your dependencies, and keep anything I cannot prove unreachable. To check myself without hand-labelling I executed the projects' test suites under a tracer and asked how often a function my tool called unreachable actually ran. The answer, and the cases where tests under-approximate real usage, are in the README."
+**Short explanation (one minute).** "Scanners tell you a version is in range, not whether your code can reach the bug. I derive the vulnerable functions from the upstream fix commit, build a call graph from your entry points through your dependencies, and keep anything I cannot prove unreachable. To check myself without hand-labelling I executed the projects' test suites under a tracer and asked how often a function my tool called unreachable actually ran. The answer, and the cases where tests under-approximate real usage, are in the README."
 
 **What I must be able to explain line by line:** the version-range matching done by OSV (not by me), the diff-hunk to function mapping, the import resolution and the three edge strengths in the call graph, the rule that turns unresolved dynamic constructs into `unknown`, and why tests give a lower bound on what is reachable.
 
@@ -308,9 +308,9 @@ Let A = alerts of osv-scanner (alias groups) on the corpus; K(cfg) = alerts kept
 - **Mapping coverage** per tier and per reason (E1).
 - **Time**: wall seconds per phase per repo, median and min to max, load average at start and end.
 
-### 6.5 Measurement plan for the placeholders of the target bullet
+### 6.5 Measurement plan for the headline numbers
 
-Target bullet: "Built a reachability-aware dependency scanner for Python projects (OSV advisories + call-graph analysis of the vulnerable functions); on [N] open-source repos it cut alerts by [X]% vs. osv-scanner while keeping [Y] of [Z] hand-verified reachable vulnerabilities; shipped as a CLI and GitHub Action."
+Headline numbers: [N] repositories, alerts removed [X] % against osv-scanner, [Y] of [Z] positives kept.
 
 | Placeholder | Source of the number | File | How to word it if it cannot be measured |
 |---|---|---|---|
@@ -320,7 +320,7 @@ Target bullet: "Built a reachability-aware dependency scanner for Python project
 | [Y] | positives kept by the tool with `--entries tests` | `results/soundness.csv` | report `Y_strict` too; if any false negative exists, say so with the count |
 | "hand-verified" | not available: no one labels by hand | n/a | **reword**: "keeping Y of Z vulnerable functions that the projects' own test suites executed (verified automatically under a tracer)" |
 
-Final wording template (fill only from `results/summary.json`): "Built a reachability-aware dependency scanner for Python projects (OSV advisories, fix-commit function mapping, call-graph analysis). On N open-source repos it cut osv-scanner alerts by X% (production entry points) and kept Y of Z vulnerable functions executed by the repos' own test suites, verified automatically under coverage in an offline container; shipped as a CLI (JSON, SARIF) and a GitHub Action that comments on PRs adding a reachable vulnerability." `[X]` and `[Y]` stay unfilled in the README and CV until `results/summary.json` exists.
+Wording rule: fill the headline numbers only from `results/summary.json`; `[X]` and `[Y]` stay unfilled in the README until `results/summary.json` exists.
 
 ## 7. Experiments matrix
 
@@ -429,7 +429,7 @@ Exit codes: 0 nothing to fail on; 1 alerts at or above `--fail-on`; 2 usage or p
 | M3 | Call graph, entries, labels, JSON | the micro-benchmark `tests/callgraph_cases/` (at least 40 cases: direct, alias, `from`-import, relative import, star import, re-export, method via `self`, inherited method, instance from constructor, annotation-typed receiver, decorator, callback argument, `super()`, class instantiation, dynamic import, `getattr` with variable, name-only dispatch, megamorphic, `TYPE_CHECKING` import, unreachable twin of each) passes 100 %; cross-package test with two fake distributions; `fixtures/sample-repo` pinned to `jinja2==3.1.2`: the function that calls `|attr` gets `reachable` for the `do_attr` advisory, the project that never touches Jinja gets `unreachable` with basis `package-not-imported`; scan of three corpus repos completes inside the time budget |
 | M4 | Corpus, baseline, ground truth, experiments E1 to E7 | `corpus/repos.json` committed before any result file; each repo has a `status`; ground truth completed for at least 25 repos (target 30); `results/summary.json` holds `n_repos`, X with CI, Z, Y, Y_strict; every false negative classified; E5 ran for at least 10 repos or says why not |
 | M5 | SARIF, diff, CLI polish, Action, sample repo | SARIF validates against the official schema; `tests/test_action.py` runs `action/entrypoint.py` with a faked event on the fixture repo (base without reachable alert, head adding a vulnerable pin and a call) and asserts the comment mentions the advisory id and a witness path and the exit code is 1; with `REACHSCAN_DRY_RUN=1` no network call to GitHub is made; `.github/workflows/ci.yml` runs the unit tests |
-| M6 | README, DESIGN.md, docs | README starts with the results table then the key plot, contains the Mermaid architecture, method, "What didn't work" with numbers, reproduce commands without absolute host paths, limits; every number in it appears in a file under `results/` and the command that produced it is named; placeholders [X] and [Y] filled only from `results/summary.json` |
+| M6 | README, DESIGN.md, docs | README starts with the results table then the key plot, contains the Mermaid architecture, method, "What didn't work" with numbers, reproduce commands without absolute host paths, limits; every number in it appears in a file under `results/` and the command that produced it is named; headline numbers [X] and [Y] filled only from `results/summary.json` |
 
 ## 12. Risks
 

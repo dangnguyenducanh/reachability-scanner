@@ -165,7 +165,7 @@ Ground truth for `Textualize/rich` and `python-poetry/poetry` was run again with
 - **PyCG on 1 of 12.** I reproduced the crash on flask's files outside my adapter before reporting it as the tool's.
 
 ### Problems and open items after step 3
-- **X is small and almost entirely not from the call graph.** The README must say so: 17.3 % pooled (9 to 61 % by hazard mode), of which 8.0 points are markers and 9.2 points are packages no reached module imports. The bullet must not claim a call-graph reduction beyond that. `[X]` stays unfilled in the README until step 4 words it from `summary.json`.
+- **X is small and almost entirely not from the call graph.** The README must say so: 17.3 % pooled (9 to 61 % by hazard mode), of which 8.0 points are markers and 9.2 points are packages no reached module imports. The headline claim must not claim a call-graph reduction beyond that. `[X]` stays unfilled in the README until step 4 words it from `summary.json`.
 - Z = 76 is small and concentrated (pypdf 13, soupsieve 10); no T1 or T3 positive exists.
 - 2 of 30 repositories (fastapi_mcp, click) have no recognised entry point and ran in `library` mode (every public function is an entry): the most generous setting.
 - 63 alerts (2.5 %) lose their symbols to `symbol_missing`; T3 is nearly useless (3 mapped, 21 `symbol_missing`).
@@ -185,7 +185,7 @@ Decisions taken in step 4 (reasons in DESIGN.md section 16):
 43. **No `eval/run_all.sh`.** The steps ran at different times and take hours; a wrapper that nobody ran end to end would be untested. The README lists the commands in order. Instead I added `eval/fetch_corpus.py`, because `eval/select_repos.py probe` resolves the current HEAD of each candidate, so re-running the selection builds a different corpus than the frozen one; `fetch_corpus.py` checks out the commits of `corpus/repos.json`. And `eval/fetch_osv_scanner.sh` (download of the baseline binary with its checksum), which step 1 had done by hand.
 44. **The Action is not published and was not run on GitHub.** Tested: the entrypoint (in-process, fake event, fake `gh`, socket guard). Not tested: the YAML as executed by GitHub, `actions/setup-python`, `actions/cache`, a real `gh pr comment`. `action.yml` and the workflows are only checked for YAML syntax.
 45. **README per-repository table** is generated (`eval/readme_tables.py` -> `results/per_repo_table.md`) so that the numbers are copied by a script, not by me.
-46. **CV bullet.** See the end of this section.
+46. **Headline wording.** See the end of this section.
 
 ### Commands and results (host load average 43 to 59)
 ```
@@ -202,10 +202,9 @@ python eval/fetch_corpus.py --dest <dir> tarpas/pytest-testmon     # checked: HE
 - **Fresh clone check** (`git clone` of the committed repository into a scratch directory, then the README's commands): `uv venv`, `uv pip install -e '.[dev,eval]'`, `pytest -q` green (247 tests), `reachscan scan fixtures/sample-repo --cache-dir fixtures/cache --offline --format sarif` gives valid SARIF (5 results, checked against the schema). The same scan with an empty cache and network (`--cache-dir <empty dir>`) gave the same five labels in 5.2 s (load 38 to 54), so the recorded cache matches live OSV and GitHub data of 2026-12-10.
 - **Cleanup.** No container, image, volume, background job or git worktree exists (`docker ps -a --filter name=reachability-scanner` empty). Deleted the gitignored leftovers `.venv-jarvis`, `.venv-pycg` (rebuild: `sh eval/build_backend_venvs.sh`), `data/scan-repos` (rebuild: `sh eval/fetch_scan_repos.sh`), `data/demo-cache`, `data/scan-out`, `data/scan_old`. `data/venvs` is empty. `data/` is 4.5 GB, under the 10 GB budget (cache 2.6 GB, corpus checkouts 0.8 GB, pkgsrc 0.7 GB, git 0.3 GB); `.venv` (the product's own environment) is kept. `git status` is clean and no tracked file is larger than 400 KB.
 
-### CV bullet wording (filled only from `results/summary.json`)
-> Built a reachability-aware dependency scanner for Python projects (OSV advisories, fix-commit function mapping, call-graph analysis). On 30 open-source repos it removed 17 % of osv-scanner's alerts (production entry points; 9 points from packages never imported, 8 points from environment markers, 0.04 points from call-graph paths, and 78 % of the kept alerts stay `unknown`) and kept 76 of 76 alerts whose vulnerable function the repos' own test suites executed (71 labelled `reachable` rather than `unknown`), verified automatically under coverage in an offline container; shipped as a CLI (JSON, SARIF) and a GitHub Action that comments on PRs adding a reachable vulnerability.
+### Headline numbers (filled only from `results/summary.json`)
 
-[N] = `n_repos` 30, [X] = `X_pooled` 0.1726, [Z] = 76, [Y] = 76 and `Y_strict` = 71. "Hand-verified" is reworded as the template in SPEC 6.5 says. The shorter form "cut alerts by 17 %" without the split would overstate what the call graph did; the split is in the bullet on purpose. Not claimed: any rate for vulnerabilities in code that tests do not run.
+[N] = `n_repos` 30, [X] = `X_pooled` 0.1726, [Z] = 76, [Y] = 76 and `Y_strict` = 71. "Hand-verified" is reworded as the template in SPEC 6.5 says. The shorter form "cut alerts by 17 %" without the split would overstate what the call graph did; the split is stated with the headline on purpose. Not claimed: any rate for vulnerabilities in code that tests do not run.
 
 ### Problems and open items after step 4
 - The Action has not run on GitHub (decision 44).
