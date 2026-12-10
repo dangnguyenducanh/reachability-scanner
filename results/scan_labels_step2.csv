@@ -1,0 +1,4 @@
+project,pins,alerts,reachable,unknown,unreachable,not_applicable,entries_mode,entries,nodes,edges,with_symbols
+healthchecks,15,0,0,0,0,0,prod,38,6590,42570,0
+poetry,77,30,15,15,0,0,prod,5,9364,46955,29
+beets,187,30,0,30,0,0,prod,40,16414,83408,29

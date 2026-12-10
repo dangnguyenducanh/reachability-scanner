@@ -1,5 +1,7 @@
-# isolated venv .venv-pycg built from Python 3.10 (/usr/bin/python3.10).
+# isolated venv .venv-pycg built from Python 3.10 (/usr/bin/python3.10), see eval/build_backend_venvs.sh.
 # pycg 0.0.8 raises ImportManagerError on Python 3.11+ even for a two-file project, and its
 # wheel ships the package directory as "PyCG" while the code imports "pycg":
 # after install run  ln -s PyCG <venv>/lib/python3.10/site-packages/pycg
+# It also imports pkg_resources, which setuptools 82 removed: hence the pin below.
 pycg==0.0.8
+setuptools<81

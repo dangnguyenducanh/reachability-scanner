@@ -1,0 +1,4 @@
+tool,positives,true_pos,recall,negatives,false_pos,errors,seconds_total
+own,42,42,1.0,29,0,0,0
+jarvis,42,24,0.571,29,1,0,5.9
+pycg,42,21,0.5,29,1,0,12.5

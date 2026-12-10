@@ -1,0 +1,11 @@
+project,variant,alerts,reachable,unknown,unreachable,not_applicable
+beets,default,30,0,30,0,0
+beets,hazards_off,30,0,0,30,0
+beets,hazards_strict,30,0,30,0,0
+beets,weak_as_reachable,30,0,30,0,0
+beets,weak_dropped,30,0,30,0,0
+poetry,default,30,15,15,0,0
+poetry,hazards_off,30,15,2,13,0
+poetry,hazards_strict,30,15,15,0,0
+poetry,weak_as_reachable,30,16,14,0,0
+poetry,weak_dropped,30,15,15,0,0
