@@ -1,0 +1,83 @@
+"""Walk the ranked pool, apply the quotas, run the container filters, freeze corpus/repos.json (SPEC 6.2.3 to 6.2.5).
+
+    python eval/run_corpus.py [--target 30]     # background it: `setsid nohup ... > logs/run_corpus.log 2>&1 &`
+
+Pass 1 accepts a candidate while its lockfile format has fewer than 10 accepted repos and its owner fewer than 3.
+Pass 2 (only if fewer than `target` are accepted) walks the candidates pass 1 skipped, owner cap only.
+A candidate is accepted when at least 90 % of the marker-true pins install from wheels and at least 20 tests pass
+inside the time limit with no network.  Every tried candidate stays in repos.json with its status.
+Resumable: finished ground-truth results are reused (data/gt/<id>/result.json).
+"""
+from __future__ import annotations
+
+import collections
+import datetime
+import json
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "eval"))
+
+import ground_truth as gt  # noqa: E402
+
+REPOS = ROOT / "corpus" / "repos.json"
+
+
+def save(rows: list[dict]) -> None:
+    REPOS.write_text(json.dumps(rows, indent=1))
+
+
+def verdict(r: dict) -> str:
+    if "error" in r:
+        return "rejected_error"
+    if r.get("status") == "install_below_90":
+        return "rejected_install"
+    if r.get("passed", 0) < 20:
+        return "rejected_tests"
+    return "accepted"
+
+
+def main(target: int = 30) -> None:
+    pool = json.loads((ROOT / "corpus" / "pool_ranked.json").read_text())
+    rows: list[dict] = json.loads(REPOS.read_text()) if REPOS.exists() else []
+    done = {r["full_name"]: r for r in rows}
+    fmt, owner = collections.Counter(), collections.Counter()
+    for r in rows:
+        if r["status"] == "accepted":
+            fmt[r["format"]] += 1
+            owner[r["full_name"].split("/")[0]] += 1
+    for pass_ in (1, 2):
+        for rank, e in enumerate(pool):
+            if sum(fmt.values()) >= target:
+                break
+            if e["full_name"] in done:
+                continue
+            o = e["full_name"].split("/")[0]
+            if owner[o] >= 3 or (pass_ == 1 and fmt[e["format"]] >= 10):
+                continue
+            print(f"[{datetime.datetime.now():%H:%M:%S}] pass {pass_} rank {rank} {e['full_name']} ({e['format']})", flush=True)
+            r = gt.run(e)
+            v = verdict(r)
+            row = {"full_name": e["full_name"], "commit": e["sha"], "lockfile": e["lock"], "format": e["format"],
+                   "selection_rank": rank, "pass": pass_, "date": datetime.date.today().isoformat(), "status": v,
+                   "source": e["source"], "pins": e["pins"], "alert_groups_osv": e["alert_groups"],
+                   **{k: r.get(k) for k in ("passed", "failed", "errors", "skipped", "timed_out", "wall_s", "install_rate",
+                                            "pins_installable", "files", "error")}}
+            rows.append(row)
+            done[e["full_name"]] = row
+            save(rows)
+            print(f"   -> {v}: passed={r.get('passed')} install_rate={r.get('install_rate')} wall={r.get('wall_s')}s {r.get('error', '')}", flush=True)
+            if v == "accepted":
+                fmt[e["format"]] += 1
+                owner[o] += 1
+            else:       # a rejected repository's checkout is not needed again (disk budget)
+                shutil.rmtree(ROOT / "data" / "corpus" / "checkout" / gt.rid(e["full_name"]), ignore_errors=True)
+        if sum(fmt.values()) >= target:
+            break
+    print("accepted:", sum(fmt.values()), dict(fmt), flush=True)
+
+
+if __name__ == "__main__":
+    main(int(sys.argv[sys.argv.index("--target") + 1]) if "--target" in sys.argv else 30)
