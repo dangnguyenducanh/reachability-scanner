@@ -1,5 +1,4 @@
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -66,8 +65,8 @@ def run(*args, cwd):
 
 @pytest.fixture
 def local_repo(tmp_path):
-    """data/git/o__r with two commits; the fix commit changes one function, one test and one doc file."""
-    d = tmp_path / "git" / "o__r"
+    """A local "remote" for o/r with two commits; the fix commit changes one function, one test and one doc file."""
+    d = tmp_path / "remotes" / "o" / "r"
     d.mkdir(parents=True)
     run("init", "-q", cwd=d)
     (d / "src" / "pkg").mkdir(parents=True)
@@ -79,14 +78,19 @@ def local_repo(tmp_path):
     run("commit", "-qm", "base", cwd=d)
     (d / "src/pkg/mod.py").write_text("def safe(x):\n    return x\n\n\ndef vulnerable(x):\n    y = x\n    return int(y)\n")
     (d / "tests/test_mod.py").write_text("def test_a():\n    assert True\n")
-    run("commit", "-qam", "fix", cwd=d)
+    run("commit", "-qam", "Fix eval in vulnerable (#7)", cwd=d)
+    run("config", "uploadpack.allowFilter", "true", cwd=d)                  # lets the treeless history fetch work locally
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=d, capture_output=True, text=True).stdout.strip()
     return tmp_path, sha
 
 
+def fixes_for(tmp_path, **kw):
+    return Fixes(tmp_path / "cache", remote=f"file://{tmp_path}/remotes/{{repo}}", **kw)
+
+
 def test_commit_info_from_a_local_clone_skips_tests_and_gives_hunks(local_repo):
     cache, sha = local_repo
-    info = Fixes(cache)._commit_info("o/r", sha)
+    info = fixes_for(cache)._commit_info("o/r", sha)
     assert info.n_py_files == 2 and [f.path for f in info.files] == ["src/pkg/mod.py"]
     assert info.files[0].hunks == [(7, 1, 7, 1)] and "return eval(y)" in info.files[0].old_source
     res = extract(type("F", (), {"commits": [info]})(), {"pkg.mod": "pkg/mod.py"},
@@ -97,9 +101,11 @@ def test_commit_info_from_a_local_clone_skips_tests_and_gives_hunks(local_repo):
 def test_find_caches_result_and_offline_hit_needs_no_network(local_repo):
     cache, sha = local_repo
     g = group([{"type": "FIX", "url": f"https://github.com/o/r/commit/{sha}"}], pkg="pkg")
-    f1 = Fixes(cache).find(g)
+    fx = fixes_for(cache)
+    f1 = fx.find(g)
     assert f1.tier == "T2" and f1.commits[0].sha == sha and f1.unmapped_reason is None
-    f2 = Fixes(cache, offline=True).find(g)                                   # from data/fixes/<id>.json
+    assert [p.name for p in fx.git_dir.iterdir()] == []                       # the throw-away repository is gone
+    f2 = fixes_for(cache, offline=True).find(g)                               # from cache/fixes/<id>.json
     assert f2.commits[0].files[0].path == "src/pkg/mod.py"
 
 
@@ -125,3 +131,20 @@ def test_git_is_called_without_hooks_config_credentials_or_prompts(monkeypatch, 
     for flag in ("protocol.file.allow=never", "core.hooksPath=/dev/null", "credential.helper="):
         assert flag in cmd
     assert seen["env"]["GIT_CONFIG_GLOBAL"] == "/dev/null" and seen["env"]["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_pull_request_number_is_resolved_through_history_search(local_repo):
+    cache, sha = local_repo
+    fx = fixes_for(cache)
+    assert fx._pr_commit("o/r", 7) == sha
+    with pytest.raises(Exception, match="pr_not_found"):
+        fx._pr_commit("o/r", 8)
+    g = group([{"type": "FIX", "url": "https://github.com/o/r/pull/7"}], pkg="pkg")
+    f = fx.find(g)
+    assert f.tier == "T3" and f.commits[0].sha == sha and [x.path for x in f.commits[0].files] == ["src/pkg/mod.py"]
+
+
+def test_abbreviated_sha_is_resolved_in_history(local_repo):
+    cache, sha = local_repo
+    info = fixes_for(cache)._commit_info("o/r", sha[:9])
+    assert info.sha == sha and info.files

@@ -71,3 +71,15 @@ def test_scan_table_and_output_file(tmp_path, capsys):
     out = tmp_path / "o.txt"
     assert main(["scan", str(p), "--cache-dir", str(c), "--offline", "--output", str(out)]) == 0
     assert "GHSA-cpwx-vrp4-4pq7" in out.read_text() and "unmapped (no_ref)" in out.read_text()
+
+
+def test_malware_advisory_is_not_applicable_and_never_fetched(tmp_path, capsys):
+    c = tmp_path / "cache"
+    (c / "osv" / "query").mkdir(parents=True)
+    (c / "osv" / "vulns").mkdir()
+    (c / "osv" / "query" / "evil@1.0.json").write_text('{"ids": ["MAL-2024-1"]}')
+    (c / "osv" / "vulns" / "MAL-2024-1.json").write_text('{"id": "MAL-2024-1", "summary": "malicious package", "aliases": []}')
+    p = project(tmp_path, "evil==1.0\n")
+    assert main(["scan", str(p), "--cache-dir", str(c), "--offline", "--format", "json", "--fail-on", "any"]) == 1
+    a = json.loads(capsys.readouterr().out)["alerts"][0]
+    assert (a["label"], a["basis"]) == ("not_applicable", "malware") and a["mapping"]["tier"] is None

@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import asdict, dataclass, field
@@ -143,12 +145,13 @@ class GitError(Exception):
 _TRANSIENT = re.compile(r"RPC failed|timed out|Could not resolve|early EOF|returned error: 5\d\d|Connection (reset|refused)|unexpected disconnect", re.I)
 
 
-def git(repo_dir: Path, *args: str, timeout: int = 60, retries: int = 3, check: bool = True) -> str:
-    """Run git without hooks, config, credentials or prompts; retry transient network errors."""
+def git(repo_dir: Path, *args: str, timeout: int = 60, retries: int = 3, check: bool = True, allow_file: bool = False) -> str:
+    """Run git without hooks, config, credentials or prompts; retry transient network errors.
+    `allow_file` is only for tests that fetch from a local directory; real fetches never allow the file protocol."""
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(repo_dir.parent),
            "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
            "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C", "GIT_ASKPASS": "true"}
-    cmd = ["git", "-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never", "-c", "credential.helper=",
+    cmd = ["git", "-c", "protocol.file.allow=" + ("always" if allow_file else "never"), "-c", "protocol.ext.allow=never", "-c", "credential.helper=",
            "-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=off", "-C", str(repo_dir), *args]
     err = ""
     for attempt in range(retries + 1):
@@ -196,11 +199,14 @@ def parse_diff(text: str) -> dict[str, tuple[list[tuple[int, int, int, int]], li
 
 
 class Fixes:
-    def __init__(self, cache_dir: Path, offline: bool = False, refresh: bool = False):
+    def __init__(self, cache_dir: Path, offline: bool = False, refresh: bool = False, budget_mb: int = 3000,
+                 remote: str = "https://github.com/{repo}.git"):
+        self.budget_bytes = budget_mb << 20
         self.cache = Path(cache_dir)
         self.fix_dir = self.cache / "fixes"
         self.git_dir = self.cache / "git"
-        self.offline, self.refresh = offline, refresh
+        self.remote, self.offline, self.refresh = remote, offline, refresh
+        self._file_remote = remote.startswith("file://")  # tests only
         self.fix_dir.mkdir(parents=True, exist_ok=True)
         self.git_dir.mkdir(parents=True, exist_ok=True)
         self.fetches = 0
@@ -208,63 +214,65 @@ class Fixes:
         self._locks: dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
 
+    def _git(self, d: Path, *args: str, **kw) -> str:
+        return git(d, *args, allow_file=self._file_remote, **kw)
+
     def _lock(self, repo: str) -> threading.Lock:
-        """One git operation at a time per repository directory (scans run groups in threads)."""
+        """One history fetch/search at a time per repository (scans run groups in threads)."""
         with self._guard:
             return self._locks.setdefault(repo, threading.Lock())
 
-    # ---- per-repo git state ----
-    def _repo(self, repo: str) -> Path:
-        d = self.git_dir / repo.replace("/", "__")
-        if not (d / ".git").exists() and not (d / "HEAD").exists():
-            d.mkdir(parents=True, exist_ok=True)
-            git(d, "init", "-q")
-            git(d, "remote", "add", "origin", f"https://github.com/{repo}.git")
+    def _init(self, d: Path, repo: str) -> Path:
+        d.mkdir(parents=True, exist_ok=True)
+        git(d, "init", "-q")
+        git(d, "remote", "add", "origin", self.remote.format(repo=repo))
         return d
 
     def _net(self, what: str) -> None:
         if self.offline:
             raise OfflineCacheMiss(what)
         self.fetches += 1
+        # disk guard: the host disk is nearly full, so a runaway fetch must stop instead of filling it
+        used = int(subprocess.run(["du", "-sb", str(self.git_dir)], capture_output=True, text=True).stdout.split()[0])
+        if used > self.budget_bytes:
+            raise GitError(f"git cache over budget ({used >> 20} MB)")
 
     def _ensure_history(self, repo: str) -> Path:
-        d = self._repo(repo)
+        """data/git/<owner>__<repo>__hist: commits of the default branch, no trees and no blobs (13 MB for mlflow
+        against 590 MB with blob:none; 2 s to fetch). Used for pull-request search and abbreviated SHAs."""
+        d = self.git_dir / (repo.replace("/", "__") + "__hist")
+        if not (d / ".git").exists():
+            self._init(d, repo)
         if repo not in self._history:
             self._net(f"history {repo}")
-            git(d, "fetch", "-q", "--filter=blob:none", "--no-tags", "origin", "+HEAD:refs/reachscan/head", timeout=300)
+            self._git(d, "fetch", "-q", "--filter=tree:0", "--no-tags", "origin", "+HEAD:refs/reachscan/head", timeout=300)
             self._history.add(repo)
         return d
 
-    def _fetch_commit(self, repo: str, sha: str) -> tuple[Path, str]:
-        """Make `sha` (and its parents) available locally; return (repo dir, full sha)."""
-        d = self._repo(repo)
+    def _commit_info(self, repo: str, sha: str) -> CommitInfo:
+        """Fetch `sha` and its parent into a throw-away repository, read the diff and the old-side files, delete it.
+        Only the result is cached (data/fixes), so the disk cost of a big project (tensorflow: 1 GB when kept) is zero."""
         if not _FULL.match(sha):  # abbreviated: resolve in the default-branch history
-            d = self._ensure_history(repo)
-            full = git(d, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", check=False).strip()
+            with self._lock(repo):
+                h = self._ensure_history(repo)
+                full = self._git(h, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", check=False).strip()
             if not full:
                 raise GitError("abbreviated sha not found in default branch history")
             sha = full
-        if git(d, "cat-file", "-t", sha, check=False).strip() != "commit" or \
-                git(d, "rev-parse", "--verify", "--quiet", f"{sha}^1", check=False).strip() == "":
-            self._net(f"fetch {repo} {sha}")
-            git(d, "fetch", "-q", "--depth", "2", "--no-tags", "origin", sha)
-        return d, sha
-
-    def _commit_info(self, repo: str, sha: str) -> CommitInfo:
-        with self._lock(repo):
-            return self._commit_info_locked(repo, sha)
-
-    def _commit_info_locked(self, repo: str, sha: str) -> CommitInfo:
-        d, sha = self._fetch_commit(repo, sha)
-        diff = git(d, "diff", "-U0", "--no-renames", f"{sha}^1", sha, "--", "*.py")
-        changes = parse_diff(diff)
-        info = CommitInfo(repo, sha, n_py_files=len(changes))
-        for path, (hunks, added) in changes.items():
-            if skip_path(path):
-                continue
-            src = git(d, "show", f"{sha}^1:{path}", check=False)
-            info.files.append(FileChange(path, hunks, src, added))
-        return info
+        self._net(f"fetch {repo} {sha}")
+        tmp = Path(tempfile.mkdtemp(prefix="fix-", dir=self.git_dir))
+        try:
+            d = self._init(tmp, repo)
+            self._git(d, "fetch", "-q", "--depth", "2", "--no-tags", "origin", sha)
+            changes = parse_diff(self._git(d, "diff", "-U0", "--no-renames", f"{sha}^1", sha, "--", "*.py"))
+            info = CommitInfo(repo, sha, n_py_files=len(changes))
+            for path, (hunks, added) in changes.items():
+                if skip_path(path):
+                    continue
+                info.files.append(FileChange(path, hunks, self._git(d, "show", f"{sha}^1:{path}", check=False), added))
+            return info
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def _pr_commit(self, repo: str, number: int) -> str:
         with self._lock(repo):
@@ -274,7 +282,7 @@ class Fixes:
         d = self._ensure_history(repo)
         shas: set[str] = set()
         for pat in (f"(#{number})", f"Merge pull request #{number} "):
-            out = git(d, "log", "--format=%H", "--fixed-strings", f"--grep={pat}", "refs/reachscan/head", timeout=120)
+            out = self._git(d, "log", "--format=%H", "--fixed-strings", f"--grep={pat}", "refs/reachscan/head", timeout=120)
             shas.update(out.split())
         if not shas:
             raise GitError("pr_not_found")
