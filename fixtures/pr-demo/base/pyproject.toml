@@ -1,0 +1,8 @@
+[project]
+name = "demo-app"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["markupsafe"]
+
+[project.scripts]
+demo-report = "demo_app.cli:main"

@@ -64,7 +64,7 @@ def test_exit_codes(tmp_path, capsys):
     assert main(["scan", str(p), "--cache-dir", str(c), "--offline", "--fail-on", "none"]) == 0
     assert main(["scan", str(p), "--cache-dir", str(c), "--offline", "--fail-on", "unknown"]) == 1
     assert main(["scan", str(p), "--cache-dir", str(c), "--offline", "--fail-on", "reachable"]) == 0
-    assert main(["scan", str(p), "--cache-dir", str(c), "--offline", "--format", "sarif"]) == 2
+    assert main(["scan", str(p), "--cache-dir", str(c), "--offline", "--format", "sarif"]) == 0
 
 
 def test_scan_table_and_output_file(tmp_path, capsys):

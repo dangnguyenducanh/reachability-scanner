@@ -1,0 +1,52 @@
+name: reachscan
+description: Comment on pull requests that add a dependency vulnerability whose vulnerable function the project can reach.
+inputs:
+  lockfile:
+    description: Comma separated lockfiles relative to the repository root (default, found automatically - uv.lock, poetry.lock, requirements.txt).
+    default: ""
+  entries:
+    description: Entry points of the analysis - prod, tests or library.
+    default: prod
+  fail-on:
+    description: Fail the job when a new alert has this label or worse - reachable, unknown, any or none.
+    default: reachable
+  comment:
+    description: Post the result as a pull request comment (needs pull-requests write permission).
+    default: "true"
+  sarif-path:
+    description: Where to write the SARIF file of the head commit (upload it with github/codeql-action/upload-sarif if you want it in code scanning).
+    default: reachscan.sarif
+  offline:
+    description: Use only the cache (for a cache restored from an earlier run).
+    default: "false"
+outputs:
+  new-alerts:
+    description: Number of alerts the pull request adds.
+    value: ${{ steps.scan.outputs.new-alerts }}
+  sarif:
+    description: Path of the SARIF file.
+    value: ${{ steps.scan.outputs.sarif }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - uses: actions/cache@v4
+      with:
+        path: ~/.cache/reachscan
+        key: reachscan-${{ runner.os }}-${{ hashFiles('**/uv.lock', '**/poetry.lock', '**/requirements*.txt') }}
+        restore-keys: reachscan-${{ runner.os }}-
+    - run: python -m pip install --quiet "${{ github.action_path }}"
+      shell: bash
+    - id: scan
+      run: python "${{ github.action_path }}/action/entrypoint.py"
+      shell: bash
+      env:
+        INPUT_LOCKFILE: ${{ inputs.lockfile }}
+        INPUT_ENTRIES: ${{ inputs.entries }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_SARIF_PATH: ${{ inputs.sarif-path }}
+        INPUT_OFFLINE: ${{ inputs.offline }}
+        GH_TOKEN: ${{ github.token }}

@@ -1,13 +1,16 @@
-"""Command line: `reachscan inventory`, `scan`, `explain` (`diff` and SARIF come with the product step)."""
+"""Command line: `reachscan inventory`, `scan`, `explain`, `diff`."""
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
+from . import diffmode
 from . import report as rep
 from .fixes import Fixes
 from .inventory import find_lockfiles, read_inventory
@@ -15,9 +18,13 @@ from .osv import OfflineCacheMiss, Osv
 from .sources import Sources
 
 
-def _lockfiles(args) -> list[Path]:
-    root = Path(args.path)
-    files = [Path(f) for f in args.lockfile] if getattr(args, "lockfile", None) else find_lockfiles(root)
+def _lockfiles(args, root: Path, in_root: bool = False) -> list[Path]:
+    """`--lockfile` paths are taken as given (relative to the working directory).  With `in_root` (diff mode and the
+    Action, where the same relative lockfile is read in two checkouts) a relative path is relative to `root`."""
+    given = getattr(args, "lockfile", None)
+    if given and in_root:
+        given = [str(root / f) for f in given]
+    files = [Path(f) for f in given] if given else find_lockfiles(root)
     if not files:
         raise ValueError(f"no uv.lock, poetry.lock or requirements.txt in {root}")
     return files
@@ -28,7 +35,7 @@ def _cache_dir(args) -> Path:
 
 
 def cmd_inventory(args) -> int:
-    inv = read_inventory(_lockfiles(args), Path(args.path))
+    inv = read_inventory(_lockfiles(args, Path(args.path)), Path(args.path))
     if args.json:
         print(json.dumps(inv.to_dict(), indent=2))
     else:
@@ -40,11 +47,11 @@ def cmd_inventory(args) -> int:
     return 0
 
 
-def _scan(args) -> tuple[dict, list[dict]] | int:
-    """Shared by `scan` and `explain`.  Returns (report, alerts) or an exit code."""
+def scan_tree(args, root: Path | None = None, in_root: bool = False) -> tuple[dict, list[dict]] | int:
+    """Shared by `scan`, `explain`, `diff` and the Action.  Returns (report, alerts) or an exit code."""
     t0 = time.perf_counter()
-    root = Path(args.path)
-    inv = read_inventory(_lockfiles(args), root)
+    root = Path(root or args.path)
+    inv = read_inventory(_lockfiles(args, root, in_root), root)
     cache = _cache_dir(args)
     osv = Osv(cache, args.offline, args.refresh)
     sources = Sources(cache, args.offline, args.refresh)
@@ -57,11 +64,16 @@ def _scan(args) -> tuple[dict, list[dict]] | int:
                                        args.weak, args.hazards)
     secs.update(more)
     secs["total"] = time.perf_counter() - t0
-    return rep.build_report(str(args.path), inv, alerts, secs, entries, graph), alerts
+    return rep.build_report(str(root), inv, alerts, secs, entries, graph), alerts
+
+
+def fail_labels(fail_on: str) -> set[str]:
+    return {"none": set(), "any": {"reachable", "unknown", "not_applicable"},
+            "unknown": {"reachable", "unknown"}, "reachable": {"reachable"}}[fail_on]
 
 
 def cmd_scan(args) -> int:
-    r = _scan(args)
+    r = scan_tree(args)
     if isinstance(r, int):
         return r
     report, alerts = r
@@ -70,18 +82,16 @@ def cmd_scan(args) -> int:
     elif args.format == "table":
         text = rep.render_table(report, args.show_all)
     else:
-        raise ValueError("--format sarif arrives in a later build step")
+        text = json.dumps(rep.to_sarif(report), indent=2)
     if args.output:
         Path(args.output).write_text(text + "\n")
     else:
         print(text)
-    fail = {"none": set(), "any": {"reachable", "unknown", "not_applicable"},
-            "unknown": {"reachable", "unknown"}, "reachable": {"reachable"}}[args.fail_on]
-    return 1 if any(a["label"] in fail for a in alerts) else 0
+    return 1 if any(a["label"] in fail_labels(args.fail_on) for a in alerts) else 0
 
 
 def cmd_explain(args) -> int:
-    r = _scan(args)
+    r = scan_tree(args)
     if isinstance(r, int):
         return r
     report, _alerts = r
@@ -93,8 +103,56 @@ def cmd_explain(args) -> int:
     return 0
 
 
-def common(sc: argparse.ArgumentParser) -> None:
-    sc.add_argument("path", nargs="?", default=".")
+def base_report(repo: Path, ref: str, args) -> dict | int:
+    """Scan the commit `ref` of the git repository `repo` in a temporary worktree.  A commit without any lockfile
+    (the pull request adds the first one) has no alerts: an empty report, not an error."""
+    with tempfile.TemporaryDirectory(prefix="reachscan-base-") as tmp:
+        wt = Path(tmp) / "base"
+        subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", "--quiet", str(wt), ref],
+                       check=True, capture_output=True, text=True)
+        try:
+            try:
+                r = scan_tree(args, wt, True)
+            except ValueError:
+                return rep.build_report(str(wt), read_inventory([], wt), [], {})
+            return r if isinstance(r, int) else r[0]
+        finally:
+            subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt)], capture_output=True)
+
+
+def _load(spec: str, args, repo: Path, is_base: bool) -> dict | int:
+    p = Path(spec)
+    if p.is_file():
+        return json.loads(p.read_text())
+    if is_base:
+        try:
+            return base_report(repo, spec, args)
+        except subprocess.CalledProcessError as e:
+            print(f"reachscan: cannot check out {spec!r}: {e.stderr.strip()}", file=sys.stderr)
+            return 2
+    r = scan_tree(args, p, True)
+    return r if isinstance(r, int) else r[0]
+
+
+def cmd_diff(args) -> int:
+    head_dir = Path(args.head) if Path(args.head).is_dir() else Path(".")
+    base = _load(args.base, args, head_dir, True)
+    if isinstance(base, int):
+        return base
+    head = _load(args.head, args, head_dir, False)
+    if isinstance(head, int):
+        return head
+    include = args.include_unknown or args.fail_on in ("unknown", "any")
+    new = diffmode.new_alerts(base, head, include)
+    print(json.dumps(new, indent=2) if args.format == "json" else diffmode.markdown(new, head, include))
+    return 1 if any(a["label"] in fail_labels(args.fail_on) for a in new) else 0
+
+
+def common(sc: argparse.ArgumentParser, path: bool = True) -> None:
+    if path:
+        sc.add_argument("path", nargs="?", default=".")
+    else:
+        sc.set_defaults(path=".")
     sc.add_argument("--lockfile", action="append")
     sc.add_argument("--entries", choices=["prod", "tests", "library"], default="prod")
     sc.add_argument("--entry", action="append", metavar="MODULE:FUNC", help="explicit entry point (repeatable)")
@@ -107,7 +165,7 @@ def common(sc: argparse.ArgumentParser) -> None:
     sc.add_argument("--hazards", choices=["default", "off", "strict", "imported-only", "direct-only"], default="default", help=argparse.SUPPRESS)
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="reachscan")
     sub = ap.add_subparsers(dest="cmd", required=True)
     inv = sub.add_parser("inventory", help="list pinned packages")
@@ -126,7 +184,19 @@ def main(argv: list[str] | None = None) -> int:
     ex.add_argument("alert_id")
     common(ex)
     ex.set_defaults(fn=cmd_explain)
-    args = ap.parse_args(argv)
+    df = sub.add_parser("diff", help="alerts in HEAD that are reachable and were not in BASE (for pull requests)")
+    df.add_argument("--base", required=True, help="scan JSON file, or a git ref of the repository in HEAD")
+    df.add_argument("--head", required=True, help="scan JSON file, or a project directory to scan")
+    df.add_argument("--include-unknown", action="store_true")
+    df.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    df.add_argument("--fail-on", choices=["reachable", "unknown", "any", "none"], default="reachable")
+    common(df, path=False)
+    df.set_defaults(fn=cmd_diff)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     try:
         return args.fn(args)
     except (ValueError, OSError) as e:  # unreadable or unsupported lockfile

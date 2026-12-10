@@ -1,0 +1,24 @@
+# Copy to .github/workflows/reachscan.yml in your repository.
+name: reachscan
+on:
+  pull_request:
+permissions:
+  contents: read
+  pull-requests: write        # to comment
+  security-events: write      # only for the SARIF upload below
+jobs:
+  reachscan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0       # the base commit of the pull request must be available
+      - id: reachscan
+        uses: dangnguyenducanh/reachability-scanner@main
+        with:
+          entries: prod
+          fail-on: reachable
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: ${{ steps.reachscan.outputs.sarif }}

@@ -1,0 +1,11 @@
+{
+ "name": "jinja2",
+ "version": "3.1.2",
+ "filename": "Jinja2-3.1.2-py3-none-any.whl",
+ "sha256": "6088930bfe239f0e6710546ab9c19c9ef35e29792895fed6e6e31a023a182a61",
+ "layout": "wheel",
+ "roots": [
+  "."
+ ],
+ "rejected": []
+}

@@ -1,17 +1,13 @@
 """End to end on the two sample projects under fixtures/ with the real jinja2 3.1.2 sources and the real fix
-commit of GHSA-cpwx-vrp4-4pq7.  They need the local cache `data/` (OSV answers, fix commits, unpacked wheels), which
-a scan of `fixtures/` fills (`reachscan scan fixtures/sample-repo --cache-dir data`); without it the tests are skipped."""
+commits of its advisories.  `fixtures/cache` is a recorded cache (OSV answers, fix commits, unpacked wheels), so the
+tests need no network."""
 import json
 from pathlib import Path
-
-import pytest
 
 from reachscan.cli import main
 
 ROOT = Path(__file__).resolve().parent.parent
-CACHE = ROOT / "data"
-pytestmark = pytest.mark.skipif(not (CACHE / "pkgsrc" / "jinja2" / "3.1.2").is_dir() or not (CACHE / "fixes" / "GHSA-cpwx-vrp4-4pq7.json").is_file(),
-                                reason="cache data/ is not filled (run a scan of fixtures/sample-repo first)")
+CACHE = ROOT / "fixtures" / "cache"
 
 
 def scan(name: str, capsys) -> dict:
