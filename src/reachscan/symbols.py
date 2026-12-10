@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import io
+import re
 import textwrap
 import tokenize
 import warnings
@@ -17,6 +18,9 @@ from typing import Callable
 
 from .fixes import FileChange, FixInfo, skip_path
 
+# `__version__ = "1.2.3"` and friends: release bookkeeping that fix commits carry along (certifi, idna and urllib3
+# fixes bump the version in the same commit); it is not vulnerable code
+_VERSION = re.compile(r"^\s*(__version__|__version_info__|VERSION|version)\s*(:[^=]+)?=")
 BROAD = 15  # a fix touching more functions than this is flagged (refactors inflate the symbol set)
 _RANK = {"verified": 3, "name-only": 2, "module-only": 1}
 
@@ -102,7 +106,7 @@ def docstring_spans(tree: ast.Module) -> list[tuple[int, int]]:
 def trivial_lines(source: str, tree: ast.Module) -> set[int]:
     """Old-side line numbers that hold only a comment, nothing, or a docstring."""
     lines = source.splitlines()
-    out = {i for i, l in enumerate(lines, 1) if not l.strip()}
+    out = {i for i, l in enumerate(lines, 1) if not l.strip() or _VERSION.match(l)}
     try:
         for tok in tokenize.generate_tokens(io.StringIO(source).readline):
             if tok.type == tokenize.COMMENT and tok.line.strip().startswith("#"):
@@ -124,7 +128,7 @@ def import_lines(tree: ast.Module) -> set[int]:
 
 def added_is_trivial(added: list[str]) -> bool:
     """New side adds only blank lines, comments or a lone string (docstring) statement."""
-    code = [l for l in added if l.strip() and not l.strip().startswith("#")]
+    code = [l for l in added if l.strip() and not l.strip().startswith("#") and not _VERSION.match(l)]
     if not code:
         return True
     try:

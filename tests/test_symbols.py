@@ -156,3 +156,9 @@ def test_parse_diff_does_not_confuse_removed_lines_with_headers():
 def test_module_suffix_prefers_the_longest_match():
     mods = {"a.b": "a/b.py", "b": "b.py"}
     assert repo_path_to_module("a/b.py", mods) == "a.b"
+
+
+def test_version_bump_hunk_is_not_vulnerable_code():
+    old = '__version__ = "1.0"\n\n\ndef f():\n    return 1\n'
+    assert syms(fc([(1, 1, 1, 1)], [['__version__ = "1.1"']], old=old))[0] == set()
+    assert syms(fc([(5, 1, 5, 1)], [["    return 2"]], old=old))[0] == {"function:f"}

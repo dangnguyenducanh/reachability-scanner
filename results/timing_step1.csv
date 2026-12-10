@@ -1,0 +1,13 @@
+project,cache,rep,inventory_s,osv_s,fixes_symbols_s,total_s,alerts,with_symbols,load_start,load_end
+req_hashes,cold,0,0.001,6.634,7.354,13.989,18,15,38.9,37.9
+req_hashes,warm,1,0.0,0.019,0.352,0.371,18,15,37.9,37.9
+req_hashes,warm,2,0.0,0.01,0.308,0.318,18,15,37.9,37.8
+req_hashes,warm,3,0.0,0.021,0.263,0.285,18,15,37.8,37.8
+req_hashes,warm,4,0.0,0.013,0.238,0.252,18,15,37.8,37.8
+req_hashes,warm,5,0.0,0.014,0.262,0.278,18,15,37.8,37.8
+poetry_markers,cold,0,0.001,5.927,99.289,105.218,64,45,37.8,47.6
+poetry_markers,warm,1,0.001,0.019,2.129,2.149,64,45,47.6,47.6
+poetry_markers,warm,2,0.001,0.032,1.924,1.957,64,45,47.6,50.6
+poetry_markers,warm,3,0.001,0.033,1.13,1.164,64,45,50.6,50.6
+poetry_markers,warm,4,0.004,0.04,1.41,1.455,64,45,50.6,50.6
+poetry_markers,warm,5,0.001,0.015,1.851,1.867,64,45,50.6,50.6

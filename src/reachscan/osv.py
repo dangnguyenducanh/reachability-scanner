@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -57,6 +59,7 @@ class Osv:
         self.dir = Path(cache_dir) / "osv"
         self.offline, self.refresh, self._sleep = offline, refresh, sleep
         self.http_requests = 0  # the test "second run does zero requests" reads this
+        self._count = threading.Lock()
         (self.dir / "query").mkdir(parents=True, exist_ok=True)
         (self.dir / "vulns").mkdir(parents=True, exist_ok=True)
 
@@ -68,7 +71,8 @@ class Osv:
         req = urllib.request.Request(url, data=data, method=method,
                                      headers={"Content-Type": "application/json", "User-Agent": "reachscan/0.1"})
         for attempt in range(5):
-            self.http_requests += 1
+            with self._count:
+                self.http_requests += 1
             try:
                 with urllib.request.urlopen(req, timeout=60) as r:
                     return json.load(r)
@@ -134,9 +138,13 @@ class Osv:
     # ---- alert groups ---------------------------------------------------------------
     def alerts(self, pkgs: list[Pkg]) -> list[AlertGroup]:
         found = self.query(pkgs)
+        # record downloads are independent GETs of ~0.7 s each: 64 of them took 42 s one after the other
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            records = dict(zip(sorted({i for ids in found.values() for i in ids}),
+                               ex.map(self.vuln, sorted({i for ids in found.values() for i in ids}))))
         groups: list[AlertGroup] = []
         for (name, version), ids in sorted(found.items()):
-            recs = [self.vuln(i) for i in ids]
+            recs = [records[i] for i in ids]
             groups.extend(group_records(name, version, recs))
         return groups
 

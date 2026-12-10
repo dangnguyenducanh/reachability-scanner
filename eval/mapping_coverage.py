@@ -2,6 +2,8 @@
 
     python eval/mapping_coverage.py [--sample 300] [--seed 20261210] [--jobs 4]
 
+scope=*_excl_tensorflow  the same without the tensorflow, tensorflow-cpu and tensorflow-gpu packages: they are 15 % of the
+             groups and almost all of their fixes are C++ (no Python change), which dominates the "no function" share.
 scope=dump   every non-malware, non-withdrawn record of the OSV PyPI dump, grouped by alias
              (per package).  Counts which fix-commit tier offers a candidate (static, no network).
 scope=sample a seeded random sample of those groups is run through the real pipeline
@@ -84,7 +86,7 @@ def groups_of(recs: list[dict]) -> list[AlertGroup]:
     return sorted(out, key=lambda g: (g.package, g.id))
 
 
-def static_rows(groups: list[AlertGroup]) -> list[dict]:
+def static_rows(groups: list[AlertGroup], scope: str = "dump") -> list[dict]:
     t1 = t12 = t123 = 0
     reasons: Counter = Counter()
     for g in groups:
@@ -96,9 +98,9 @@ def static_rows(groups: list[AlertGroup]) -> list[dict]:
         if not any_c:
             reasons["ambiguous" if c.rejected_web else "non_github" if c.non_github else "no_ref"] += 1
     n = len(groups)
-    rows = [("dump", "candidate_tier", "T1", t1), ("dump", "candidate_tier", "T1+T2", t12),
-            ("dump", "candidate_tier", "T1+T2+T3", t123), ("dump", "groups_total", "", n)]
-    rows += [("dump", "no_candidate", r, k) for r, k in sorted(reasons.items())]
+    rows = [(scope, "candidate_tier", "T1", t1), (scope, "candidate_tier", "T1+T2", t12),
+            (scope, "candidate_tier", "T1+T2+T3", t123), (scope, "groups_total", "", n)]
+    rows += [(scope, "no_candidate", r, k) for r, k in sorted(reasons.items())]
     return [{"scope": s, "stage": st, "reason": r, "count": k, "share": round(k / n, 4)} for s, st, r, k in rows]
 
 
@@ -138,6 +140,22 @@ def sample_outcome(g: AlertGroup, fixes: Fixes, sources: Sources) -> tuple[str, 
     return "symbols", "module_only", fix.tier
 
 
+def sample_rows(outcomes: list[tuple[str, str, str]], scope: str) -> list[dict]:
+    n = len(outcomes)
+    rows = []
+    for (stage, reason), k in sorted(Counter((o[0], o[1]) for o in outcomes).items()):
+        rows.append({"scope": scope, "stage": stage, "reason": reason, "count": k, "share": round(k / n, 4)})
+    for tier, k in sorted(Counter(o[2] for o in outcomes if o[2]).items()):
+        rows.append({"scope": scope, "stage": "fix_found_by_tier", "reason": tier, "count": k, "share": round(k / n, 4)})
+    for tier in ("T1", "T2", "T3"):  # of the groups whose fix was found by this tier: how many yielded a function symbol
+        got = [o for o in outcomes if o[2] == tier]
+        if got:
+            ok = sum(o[1] == "function_symbols" for o in got)
+            rows.append({"scope": scope, "stage": "function_symbols_by_tier", "reason": tier, "count": ok, "share": round(ok / len(got), 4)})
+    rows.append({"scope": scope, "stage": "sample_size", "reason": "", "count": n, "share": 1.0})
+    return rows
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sample", type=int, default=300)
@@ -151,7 +169,7 @@ def main() -> None:
         dump = existing[-1]
     recs = load_dump(dump)
     groups = groups_of(recs)
-    rows = static_rows(groups)
+    rows = static_rows(groups) + static_rows([g for g in groups if not g.package.startswith("tensorflow")], "dump_excl_tensorflow")
     print(f"{dump.name}: {len(recs)} records, {len(groups)} non-malware groups", flush=True)
     sample = random.Random(args.seed).sample(groups, min(args.sample, len(groups)))
     cache = ROOT / "data"
@@ -165,17 +183,10 @@ def main() -> None:
 
     with ThreadPoolExecutor(max_workers=args.jobs) as ex:
         outcomes = list(ex.map(one, sample))
-    n = len(sample)
-    for (stage, reason), k in sorted(Counter((o[0], o[1]) for o in outcomes).items()):
-        rows.append({"scope": "sample", "stage": stage, "reason": reason, "count": k, "share": round(k / n, 4)})
-    for tier, k in sorted(Counter(o[2] for o in outcomes if o[2]).items()):
-        rows.append({"scope": "sample", "stage": "fix_found_by_tier", "reason": tier, "count": k, "share": round(k / n, 4)})
-    for tier in ("T1", "T2", "T3"):  # of the groups whose fix was found by this tier: how many yielded a function symbol
-        got = [o for o in outcomes if o[2] == tier]
-        if got:
-            rows.append({"scope": "sample", "stage": "function_symbols_by_tier", "reason": tier,
-                         "count": sum(o[1] == "function_symbols" for o in got), "share": round(sum(o[1] == "function_symbols" for o in got) / len(got), 4)})
-    rows.append({"scope": "sample", "stage": "sample_size", "reason": f"seed={args.seed}", "count": n, "share": 1.0})
+    rows += sample_rows(outcomes, "sample")
+    keep = [i for i, g in enumerate(sample) if not g.package.startswith("tensorflow")]
+    rows += sample_rows([outcomes[i] for i in keep], "sample_excl_tensorflow")
+    rows.append({"scope": "sample", "stage": "seed", "reason": str(args.seed), "count": len(sample), "share": ""})
     rows.append({"scope": "dump", "stage": "source_file", "reason": dump.name, "count": len(recs), "share": ""})
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", newline="") as f:

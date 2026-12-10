@@ -1,30 +1,84 @@
 # Progress
 
 ## Status
-- 2026-12-10: SPEC.md, .gitignore, LICENSE, pyproject.toml, eval/requirements-*.txt written. Build step 1 has not started.
+- 2026-12-10: **Build step 1 (M1 and M2) done.** `reachscan inventory` and `reachscan scan --format json|table` work from a lockfile to alerts with vulnerable symbols; every non-malware alert is labelled `unknown`, basis `not-yet-analysed` (no call graph yet). 75 tests pass. Steps 2 to 4 (call graph and labels, evaluation, product and README) have not started.
+- Nothing is running: no background job, no container (Docker was not used in this step), `data/timing-cache` removed. `data/` is 879 MB (pkgsrc 522, git history 249, osv 39, osv-scanner binary 56, fixes 15).
 - Build steps: 4 (see SPEC.md section 15).
-- No background jobs, containers or downloads are left running by this step. Scratch work (a PyCG/JARVIS probe, the OSV dump used for statistics) lives outside the repo and is not needed again; the dump is re-downloaded by `eval/mapping_coverage.py`.
 
 ## Decisions
-Full table with reasons: SPEC.md section 2. Short list:
-1. Product is stdlib plus `packaging`; scanner evaluated on Python 3.13 (`.venv`), supports >= 3.11 (3.11 cannot parse PEP 695/701 syntax used by dependencies).
-2. Own AST call graph; JARVIS 0.1.0rc7 and PyCG 0.0.8 only as comparison (PyCG crashes on 3.11+, needs a Python 3.10 venv and a `pycg` -> `PyCG` symlink).
-3. OSV HTTP API for matching (cached); the PyPI dump only for the mapping-coverage statistic.
-4. Fix commits via plain `git fetch --depth 2 origin <sha>`; vulnerable symbols = old-side enclosing functions of non-trivial changed lines; three mapping tiers (GIT range, commit URL, PR search by "(#n)").
-5. Labels `reachable` / `unknown` / `unreachable` (+ `not_applicable` for malware); weak edges and region-limited dynamic hazards give `unknown`.
-6. Ground truth: repos' own tests under `coverage` in `python:3.12-slim`, `--network none`, wheels only, Python 3.12. Static comparison uses test entry points; the alert-reduction number uses production entry points.
-7. Corpus rule pre-registered (SHA-256 hash order, quotas of 10 per lockfile format, owner cap 3) and frozen in `corpus/repos.json` before any result.
-8. Baseline osv-scanner v2.7.1 release binary, checksum fb7dab19...; downloading and running it is done in build step 1.
-9. "Hand-verified" in the CV bullet is reworded to "executed by the projects' own test suites, verified automatically".
-10. Cores 5-7 only; Docker `--cpuset-cpus 5-7 --memory 6g`; data under `data/` <= 10 GB.
+Spec-time decisions 1 to 10 are in SPEC.md section 2 (product is stdlib plus `packaging`; own AST call graph with JARVIS/PyCG only as comparison; OSV HTTP API; fix commits via plain git; labels and edge strengths; test-suite ground truth in `python:3.12-slim --network none`; pre-registered corpus rule; osv-scanner v2.7.1 baseline; "hand-verified" reworded; cores 5-7). Decisions taken during step 1, with reasons (DESIGN.md has the long form):
+11. **Constraints.** `-c file` pins a package only if some requirement asks for it (pip semantics); a constraint-only pin is not installed and becomes a note. SPEC 5.1 said "follow -c": following it literally would invent pins nobody installs.
+12. **Unpinned requirements** (`>=`, no specifier) are skipped and printed. osv-scanner turns them into a lower-bound pin. Differences are listed in `results/parity_fixtures.csv`.
+13. **uv forks.** A package locked in several versions keeps its `resolution-markers` as the pin's markers.
+14. **No offline matcher** (SPEC 4.1 fallback on the PyPI dump). A first run without network exits 3; the cache covers later runs. It would be a second copy of the server's PEP 440 matching.
+15. **Fix commits are not kept.** Each is fetched with `--depth 2` into a throw-away repository and only the result (hunks, old-side sources) is cached in `data/fixes/`. Reason: kept blobless history was 2.6 GB for tensorflow, kept depth-2 commits 1 GB. History for pull-request search and abbreviated SHAs is commits-only (`--filter=tree:0`, 13 MB for mlflow). A `budget_mb` guard (3000) stops fetching when `data/git` grows past it.
+16. **Symbol rules added after reading real diffs** (each has a unit test): an insertion belongs to a function only inside it or when indented deeper than its `def` (also after trailing blank lines); docstring-only hunks and insertions into docstrings are dropped; `__version__ = ...` lines count as trivial; class-body and module-level lines give the `<module>` symbol with confidence `module-only`.
+17. **sdist roots** also try `lib/` next to `src/` (found through markdown2).
+18. **Gold set** = 28 advisories (SPEC asked for 20); bundles are recorded in `tests/data/gold/` so the test needs no network.
+19. **Parity** was run on all 9 fixture lockfiles instead of the 5 the step asked for.
+20. `.gitignore` anchors `data/` to the repository root (`/data/`) so that `tests/data/` is tracked.
+21. Exit codes: unreadable or unsupported lockfile and unsupported `--format` give 2 (via `ValueError`), offline cache miss gives 3.
+22. HTTP: OSV record downloads run 8 in parallel (64 sequential GETs took 42 s cold); transient 5xx and 429 are retried with backoff.
+
+## Commands and measured results (host load average 25 to 47 throughout; every timing says which)
+
+### Environment
+```
+uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -e '.[dev,eval]'
+PYTHONNOUSERSITE=1 .venv/bin/python -m pytest -q          # 75 passed
+```
+
+### osv-scanner baseline (D11)
+`data/bin/osv-scanner` v2.7.1 (osv-scalibr 0.5.3), downloaded from the release; SHA-256 `fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8` equals the line in `osv-scanner_SHA256SUMS`.
+Confirmed with `--help` and real runs (the spec had marked these as unverified):
+- `osv-scanner scan source --no-resolve --format json --all-packages --lockfile <path>` is valid. JSON on stdout, progress on stderr, exit code 1 when vulnerabilities exist (not a failure), 0 when none.
+- JSON shape: `results[].packages[].{package{name,version,ecosystem,purl}, groups[{ids, aliases, max_severity}], vulnerabilities[]}`. `groups` exists, so no alias closure of my own is needed on that side. `--all-packages` also lists packages without vulnerabilities.
+- It follows `-r` includes in requirements.txt, ignores `-c`, lists unpinned lines as pins (`urllib3>=1.26` becomes `1.26`, `numpy` becomes version `""`), and lists git and workspace packages of uv.lock as pins.
+- Call analysis exists only for Go and Rust (`--call-analysis`), so for Python it is a version matcher.
+Run through `eval/run_osv_scanner.py`.
+
+### M1 inventory and parity (E2, fixtures only)
+```
+PYTHONNOUSERSITE=1 taskset -c 5-7 .venv/bin/python eval/parity.py tests/data/lockfiles results/parity_fixtures.csv
+```
+9 lockfiles (3 requirements.txt, 3 poetry.lock generated with Poetry 2.5.3, 3 uv.lock generated with uv 0.12.23; file hashes trimmed, one git-source package added by hand to uv_sources). Same day as the OSV queries (2026-12-10).
+- 6 of 9: identical pins, identical vulnerable (name, version) sets, identical alert-group counts (poetry_basic 15 groups, poetry_groups 18, poetry_markers 64, req_hashes 18, uv_basic 14, uv_markers 64).
+- 3 of 9 differ, all explained in the `cause` column: req_basic (osv-scanner counts `urllib3>=1.26` and an empty-version `numpy` as pins: 26 groups against my 14), req_includes (constraint file: `requests` 2.31.0 against osv-scanner's lower bound 2.0), uv_sources (osv-scanner lists git and local packages as pins). Wherever the pins agree, the groups agree.
+- Not met literally: M1 asks for 98 % of lockfiles with equal vulnerable sets; on these fixtures it is 6 of 9 (67 %). The other 3 differ by design (decisions 11 and 12), not by an error I could not explain. The corpus-wide parity belongs to step 3.
+
+### M2 advisories, fixes, symbols
+- OSV: a second identical run makes 0 HTTP requests (test `test_second_identical_run_makes_zero_http_requests`; the CLI also runs fully with `--offline` from the cache). Alias grouping test: the 10 raw ids of `jinja2==3.1.2` fall into exactly 5 groups, each id in one group.
+- Zip-slip: `../x.py`, `/abs.py`, `pkg/../../up.py` and symlink members are rejected for zip and tar (tests); size limits tested.
+- **Gold set** (`tests/test_gold.py`; expectations in `tests/data/gold_symbols.json` were written from the diffs before the extractor ran on them): **28 of 28 advisories reproduce their symbol set exactly**, 28 distinct advisories in 21 packages. This number needs context: the first run gave 25 of 28 (89.3 %, below the 90 % bar). The three mismatches: (a) an insertion after the blank line that trails `UploadFile.__init__` was lost: extractor bug, fixed; (b) markdown2's module was named `lib.markdown2` because the sdist layout guess ignored `lib/`: extractor bug, fixed; (c) setuptools GHSA-5rjg-fvgr-3xxf: I had written the old-side function as expected, but 78.1.0 does not contain it (the code is inline in `_download_url`), so the right result under rule 5.4.7 is `symbol_missing` and no symbol: my expectation was wrong, corrected after grepping the installed file, and the case now tests the `symbol_missing` reason. The set was written by the same person who wrote the extractor and has 28 entries: it is a regression test, not an accuracy estimate.
+- **E1 mapping coverage** (`PYTHONNOUSERSITE=1 taskset -c 5-7 .venv/bin/python eval/mapping_coverage.py --sample 300`, `results/mapping_coverage.csv`; about 17 min cold at load about 35, 15 s warm):
+  - Whole OSV PyPI dump of 2026-12-10: 27,243 records, 8,455 non-malware non-withdrawn alias groups (per package). A candidate fix reference exists for 18.1 % through T1, 64.8 % through T1+T2, **69.1 % through T1+T2+T3**. No candidate: 29.6 % `no_ref`, 0.9 % `ambiguous`, 0.4 % `non_github`.
+  - Seeded random sample of 300 groups through the real pipeline (git fetch, newest affected version's wheel or sdist): **127 (42.3 %) reach function symbols**, 4 module-only, 3 `no_function`, 12 `not_in_dist`, 2 `source_unavailable`, 1 `no_version_listed`; stopped before symbols: 87 `no_ref`, 43 `no_py_changes`, 13 `only_tests_or_docs`, 4 `ambiguous`, 3 `non_github`, 1 `pr_not_found`. No `fetch_failed`, no crash.
+  - The tensorflow family (tensorflow, tensorflow-cpu, tensorflow-gpu: 1,292 groups, 15 % of the dump) has C++ fixes: it gives 37 of the 56 `no_py_changes` / `only_tests_or_docs` in the sample. Without it (n = 261) **126 (48.3 %) reach function symbols**. Both views are in the CSV (`*_excl_tensorflow` scopes).
+  - Among groups whose fix was found, the share reaching function symbols: T1 15 of 19, T2 109 of 125, T3 3 of 5 (T3 numbers are tiny).
+  - The 41 % without a commit reference in SPEC 4.2 was counted per OSV record; per alias group it is 31 % without any candidate.
+- **E7 cost** (`PYTHONNOUSERSITE=1 taskset -c 5-7 .venv/bin/python eval/time_scan.py results/timing_step1.csv tests/data/lockfiles/req_hashes tests/data/lockfiles/poetry_markers`; `results/timing_step1.csv`; jobs 4; load average 37 to 47):
+
+| project | alerts (with symbols) | cold, seconds | warm median (min to max of 5), seconds |
+|---|---|---|---|
+| req_hashes (4 pins) | 18 (15) | 14.0 | 0.29 (0.25 to 0.37) |
+| poetry_markers (4 pins, pillow 9.0.0 and urllib3 1.26.5) | 64 (45) | 105.2 | 1.87 (1.16 to 2.15) |
+
+  Cold time is network (OSV, git fetches, PyPI downloads). Before the OSV record downloads were parallelised the same cold runs took 22.2 s and 154.9 s.
+- **Suspicious results examined.** The first scan of req_hashes showed `certifi:<module>`, `idna.package_data:<module>`, `urllib3._version:<module>`: those fixes bump `__version__`; version lines are now trivial (test added) and the alerts report `no_function`. The gold result of 100 % looked too good: see the gold paragraph. The sample's 14 % `no_py_changes` looked high: it is the tensorflow family.
+- Mutation spot checks (8 deliberate breakages of the code, tests run): 4 caught at once; 4 survived. Three led to added tests (direct URL requirements, longest module suffix, git hardening flags); the fourth (removing the `..` check in the zip guard) is an equivalent mutant because a second check on the resolved path rejects the same member.
 
 ## Homework facts used by the spec (measured 2026-12-10)
 - OSV PyPI dump: 27,243 records, 12,169 `MAL-`; of 14,453 non-malware non-withdrawn advisories 8,527 (59.0 %) have a GitHub commit URL or GIT range.
 - `git fetch --depth 2 origin <sha>` works against github.com (1.2 s, 424 KB).
 - Container probe: `python:3.12-slim` with the host `uv` mounted installs wheels into a bind-mounted venv, and the venv runs with `--network none`.
 - Lockfiles exist at the root of: fastapi/full-stack-fastapi-template, paperless-ngx, mealie, sentry, poetry, textual, beets, zulip, saleor, airflow, pydantic-ai, browser-use, open-webui (uv.lock or poetry.lock); healthchecks, searxng, netbox, home-assistant (requirements.txt).
-- Attempt to download and run the osv-scanner binary during spec writing was blocked by the tool permission layer, so its CLI flags and JSON shape are unverified; step 1 verifies them.
+- The osv-scanner binary could not be downloaded during spec writing; step 1 downloaded and verified it (section above).
 
-## Open items for the build
-- Confirm osv-scanner flags and JSON shape (SPEC 6.3).
-- Measure coverage core (ctrace vs sysmon) on two repos (SPEC 5.9).
+## Problems and open items
+- Corpus-wide parity with osv-scanner (98 % target) and the measurement of `COVERAGE_CORE` (ctrace vs sysmon, SPEC 5.9) are step 3 work.
+- `Pipfile.lock`, `pdm.lock`, `pylock.toml` are not supported (osv-scanner supports them); documented in SPEC 5.1.
+- `requirements.txt` files with another name are parsed by extension (`.txt`, `.in`); osv-scanner's treatment of such names was not tested.
+- sdist-only dependencies use a layout guess (`src/`, `lib/`, top directory); an unusual `package_dir` still defeats it. Wheels are exact.
+- A symbol whose function was renamed between the installed version and the fix commit is dropped (`symbol_missing`) and the advisory becomes unmapped; one gold case shows it. How often this happens is measured in step 3.
+- The `verified` / `name-only` split has not been looked at on a corpus; how the evaluation uses it is decided in step 3.
+- `tests/record_gold.py` and `eval/mapping_coverage.py` need network and the dump; the test suite itself does not.
