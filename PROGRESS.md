@@ -1,11 +1,12 @@
 # Progress
 
 ## Status
+- 2026-12-10: **Build step 4 (M5 product, M6 README) done.** SARIF 2.1.0 (validated against the official schema), `reachscan diff` with a Markdown comment, GitHub Action (`action.yml`, `action/entrypoint.py`, example workflow, CI workflow) tested locally against a base/head fixture repository, E8 `results/action_demo.md`, `docs/method.md`, DESIGN.md sections 16 and 17, README written from `results/`. 247 tests pass. The Action has not been run on GitHub. Nothing is running, no container exists.
 - 2026-12-10: **Build step 3 (M4 evaluation) done.** Corpus of 30 repositories frozen before any result (`fbfd56c`), baseline and ground truth for all 30, E1 to E7, false-negative review, key plot, `results/summary.json`. Headline: 2,474 osv-scanner alerts, X = 17.3 % pooled (9 % to 61 % depending on the hazard rule), 76 test-executed positives, 76 kept, 71 of them `reachable`, 0 false negatives. Details in the step 3 section. Nothing is running, no container or venv is left. Step 4 (SARIF, diff, Action, README) has not started.
 - 2026-12-10: **Build step 2 (M3 reachability) done.** Entry points, call graph, labels, `explain`, JSON report with labels and witness paths, 84-case micro-benchmark (100 %), sample repos, three real-project scans (plus two extra), comparison with JARVIS and PyCG, DESIGN.md sections 7 to 11. Step 3 (evaluation) has not started. Nothing is running; no container was used.
 - 2026-12-10: **Build step 1 (M1 and M2) done.** `reachscan inventory` and `reachscan scan --format json|table` work from a lockfile to alerts with vulnerable symbols; every non-malware alert is labelled `unknown`, basis `not-yet-analysed` (no call graph yet). 75 tests pass. Steps 2 to 4 (call graph and labels, evaluation, product and README) have not started.
 - Nothing is running: no background job, no container (Docker was not used in this step), `data/timing-cache` removed. `data/` is 879 MB (pkgsrc 522, git history 249, osv 39, osv-scanner binary 56, fixes 15).
-- Build steps: 4 (see SPEC.md section 15); step 3 done.
+- Build steps: 4 (see SPEC.md section 15); all four done.
 
 ## Decisions
 Spec-time decisions 1 to 10 are in SPEC.md section 2 (product is stdlib plus `packaging`; own AST call graph with JARVIS/PyCG only as comparison; OSV HTTP API; fix commits via plain git; labels and edge strengths; test-suite ground truth in `python:3.12-slim --network none`; pre-registered corpus rule; osv-scanner v2.7.1 baseline; "hand-verified" reworded; cores 5-7). Decisions taken during step 1, with reasons (DESIGN.md has the long form):
@@ -171,6 +172,46 @@ Ground truth for `Textualize/rich` and `python-poetry/poetry` was run again with
 - Cold scan of a 177-pin project takes 314 s on the loaded host.
 - Not built: offline matcher, `Pipfile.lock`, `pdm.lock`, `pylock.toml`.
 - Files on disk: `data/` is 4.7 GB (uv wheel cache and stale scans removed), `.venv-jarvis` and `.venv-pycg` kept. No container, no venv under `data/venvs`, nothing running.
+
+## Build step 4: product and README (M5 and M6)
+
+Decisions taken in step 4 (reasons in DESIGN.md section 16):
+37. **Alert identity in `diff` is (advisory group id, package).** An alert is new if the head has it with a counted label (`reachable`; also `unknown` with `--include-unknown`) and the base does not have it with a counted label. So `unknown` in the base and `reachable` in the head is new; the same advisory in another package is new; a version bump of the same package is not.
+38. **`--fail-on` defaults to `reachable` in `diff` and in the Action** (SPEC 5.10 left it open). Failing on `unknown` by default would fail every dependency bump of a project with one dynamic import. `--fail-on unknown|any` lists unknown alerts too.
+39. **The base is scanned in a temporary `git worktree`, not stored.** A base without any lockfile is an empty report. A base commit missing from the clone is exit code 2 with the hint `fetch-depth: 0`. Outside a pull request there is no base: every counted alert of the head is listed and nothing is posted.
+40. **SARIF.** Only alerts that are not `unreachable` become results (no suppressed results). `security-severity` is mapped from the OSV severity word (9.5 / 8.0 / 5.5 / 3.0) instead of a CVSS base score computed from the vector (SPEC 10.2 said "CVSS base score when known"; computing v4 scores is a second piece of code to get right). The JSON report got an additive field `witness_locations` (file, line, package per witness frame) for the code flow; dependency frames carry the path inside the unpacked wheel.
+41. **Recorded cache `fixtures/cache`** (960 KB: OSV answers, the five fix commits as hunks and old-side sources, unpacked jinja2 3.1.2 and markupsafe 2.1.3) is committed so that the Action tests and `tests/test_sample_repo.py` run offline on a fresh clone. Before, `test_sample_repo.py` was skipped without a filled `data/`.
+42. **`fixtures/pr-demo` + `fixtures/make_fixture.sh`** build the pull-request repository (branches `main`, `feature`, `pin-only`) instead of committing a nested git repository.
+43. **No `eval/run_all.sh`.** The steps ran at different times and take hours; a wrapper that nobody ran end to end would be untested. The README lists the commands in order. Instead I added `eval/fetch_corpus.py`, because `eval/select_repos.py probe` resolves the current HEAD of each candidate, so re-running the selection builds a different corpus than the frozen one; `fetch_corpus.py` checks out the commits of `corpus/repos.json`. And `eval/fetch_osv_scanner.sh` (download of the baseline binary with its checksum), which step 1 had done by hand.
+44. **The Action is not published and was not run on GitHub.** Tested: the entrypoint (in-process, fake event, fake `gh`, socket guard). Not tested: the YAML as executed by GitHub, `actions/setup-python`, `actions/cache`, a real `gh pr comment`. `action.yml` and the workflows are only checked for YAML syntax.
+45. **README per-repository table** is generated (`eval/readme_tables.py` -> `results/per_repo_table.md`) so that the numbers are copied by a script, not by me.
+46. **CV bullet.** See the end of this section.
+
+### Commands and results (host load average 43 to 59)
+```
+PYTHONNOUSERSITE=1 taskset -c 5-7 .venv/bin/python -m pytest -q                              # 247 passed
+PYTHONNOUSERSITE=1 taskset -c 5-7 .venv/bin/python eval/action_demo.py results/action_demo.md  # E8
+python eval/readme_tables.py results/alerts_by_repo.csv results/per_repo_table.md
+sh eval/fetch_osv_scanner.sh <dir>        # checked: downloads v2.7.1, SHA-256 equals the pinned value
+python eval/fetch_corpus.py --dest <dir> tarpas/pytest-testmon     # checked: HEAD equals the commit in corpus/repos.json
+```
+- **M5 checks.** SARIF validates against the official 2.1.0 schema (`tests/test_sarif.py`; the schema is `tests/data/sarif-schema-2.1.0.json`, fetched from the OASIS repository, SHA-256 in `tests/data/README.md`); a test shows the validator rejects a document with a bad `level` and one without `version`. `tests/test_action.py` (10 tests) runs `action/entrypoint.py` against `fixtures/make_fixture.sh`'s repository: the comment mentions `GHSA-cpwx-vrp4-4pq7` and a witness path (`demo_app.cli:<module>` to `jinja2.filters:do_attr`), exit code 1, dry run never calls the fake `gh`, a real run calls `gh pr comment 7 --body-file <file>`, `comment: false` and `fail-on: none` behave, pin-only branch exits 0 with no comment, base without lockfile, missing base commit (exit 2 with hint), push event, lockfile input relative to the repository in both checkouts. A socket guard makes any network use a failure. `.github/workflows/ci.yml` runs the unit tests (Python 3.11 and 3.13).
+- **E8** (`results/action_demo.md`): `feature` (pins `jinja2==3.1.2` and renders with `attr`): head has 3 reachable, 2 unknown, 0 unreachable; 3 new reachable alerts listed, 5 SARIF results, exit 1, 0.4 s. `pin-only` (same pin, never imported): 0 / 0 / 5, no new alerts, 0 SARIF results, exit 0, 0.2 s (both offline from `fixtures/cache`, load 55.7).
+- **Mutation spot check** (7 deliberate breakages of the new code, tests run): all 7 caught; the first round left one alive (lockfile input resolved against the working directory instead of the repository), which led to `test_lockfile_input_is_relative_to_the_repository_in_both_checkouts`. Other mutants: new-alert test removed, dry-run guard removed, exit code ignoring `fail-on`, SARIF level, witness line, comment frame limit.
+- **Suspicious results examined.** (1) The `feature` comment lists 3 alerts, two of them for `do_xmlattr`, which the fixture never uses: Jinja registers all filters at import (DESIGN section 9). It is the registry over-approximation, not a bug; DESIGN section 16 and the README say so. (2) `test_cli.py::test_exit_codes` expected `--format sarif` to exit 2 (the placeholder from step 1); it now expects 0. (3) The first `test_push_event...` failed because the push event still carried a pull-request number from the helper: the entrypoint now posts only for `pull_request*` events.
+- **Fresh clone check** (done after the last commit): see the last bullet of this section.
+
+### CV bullet wording (filled only from `results/summary.json`)
+> Built a reachability-aware dependency scanner for Python projects (OSV advisories, fix-commit function mapping, call-graph analysis). On 30 open-source repos it removed 17 % of osv-scanner's alerts (production entry points; 9 points from packages never imported, 8 points from environment markers, 0.04 points from call-graph paths, and 64 % of the rest stay `unknown`) and kept 76 of 76 vulnerable functions that the repos' own test suites executed (71 labelled `reachable` rather than `unknown`), verified automatically under coverage in an offline container; shipped as a CLI (JSON, SARIF) and a GitHub Action that comments on PRs adding a reachable vulnerability.
+
+[N] = `n_repos` 30, [X] = `X_pooled` 0.1726, [Z] = 76, [Y] = 76 and `Y_strict` = 71. "Hand-verified" is reworded as the template in SPEC 6.5 says. The shorter form "cut alerts by 17 %" without the split would overstate what the call graph did; the split is in the bullet on purpose. Not claimed: any rate for vulnerabilities in code that tests do not run.
+
+### Problems and open items after step 4
+- The Action has not run on GitHub (decision 44).
+- The label `reachable` flags registry-style functions (`do_xmlattr` in the fixture) and class-hierarchy overrides; the PR comment shows the witness so that a reader can see why.
+- `unknown` is 64 % of the kept alerts; it is never hidden and `--fail-on unknown` is opt-in.
+- Not built: offline matcher, `Pipfile.lock`, `pdm.lock`, `pylock.toml`. `--entries tests` and `library` modes are not offered by the Action beyond the `entries` input.
+- Re-running the whole evaluation takes hours and gives slightly different numbers (OSV, PyPI, host load).
 
 ## Homework facts used by the spec (measured 2026-12-10)
 - OSV PyPI dump: 27,243 records, 12,169 `MAL-`; of 14,453 non-malware non-withdrawn advisories 8,527 (59.0 %) have a GitHub commit URL or GIT range.

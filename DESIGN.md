@@ -1,7 +1,7 @@
 # Design notes and trade-offs
 
 This file records why `reachscan` is built the way it is, what I considered and dropped, and where the design is known to be weak.
-It grows with the build: this version covers the foundations (inventory, advisories, fix commits, vulnerable symbols), the reachability part (entry points, call graph, labels, hazards) and the corpus evaluation (sections 12 to 15). SARIF and the Action are added when they exist. SPEC.md has the full contract; this file has the reasons and the failure modes.
+It covers the foundations (inventory, advisories, fix commits, vulnerable symbols), the reachability part (entry points, call graph, labels, hazards), the corpus evaluation (sections 12 to 15) and the product (SARIF, pull-request mode, the Action: section 16). Section 17 lists what I would change first. SPEC.md has the full contract; `docs/method.md` describes how each stage works; this file has the reasons and the failure modes.
 
 ## 1. Inventory
 
@@ -235,3 +235,33 @@ With the rule off the call graph removes 250 alerts (10 %) by itself and no posi
 - **X depends on the hazard rule** (9 % to 61 %), and the default was chosen for soundness, not for the headline.
 - **Timing is at load 23 to 79 on shared cores**; ratios are more reliable than seconds.
 - **One host, one day.** OSV data and PyPI changed nothing between the baseline and my queries within a run, but I did not rerun on another day.
+
+## 16. Product: SARIF, pull-request mode, the Action
+
+**What a pull request needs is a difference, not a list.** A scan of a real project prints hundreds of alerts (median 64.5 per repository on the corpus, 3 to 290). A comment with all of them on every pull request would be ignored within a week, which is the problem the tool exists to fix. So `reachscan diff` compares two scans and lists only what the pull request adds.
+
+**Alert identity is (advisory group id, package).** Not the version: a pull request that moves `jinja2` from 3.1.2 to 3.1.3 should not report the advisories that still apply to both as new. Not the label alone: an alert that was `unknown` in the base and is `reachable` in the head is new, because the change (a new call, a new import) is what made the vulnerable function reachable. The rule: an alert is new if the head has it with a counted label (`reachable`; also `unknown` with `--include-unknown`) and the base does not have it with a counted label. Tested on all five cases (already reachable, unknown becomes reachable, unreachable pin, same advisory in another package, an alert that became less reachable).
+
+**The base is scanned, not stored.** The Action checks out the pull request's base commit into a temporary `git worktree` and scans it with the same cache. Alternative considered: store the last scan of the default branch as an artifact. It needs a second workflow, goes stale after every merge, and cannot answer for a branch that was cut earlier. The cost is one more scan per pull request, which is cheap with a warm cache (median 2.9 s per corpus repository for the mapping phase, `results/timing.csv`); the cache is restored with `actions/cache` keyed on the lockfile hashes. A base without any lockfile (the pull request adds the first one) is an empty report, not an error. A base commit that is not in the clone is exit code 2 with the hint `fetch-depth: 0`.
+
+**`fail-on` defaults to `reachable` in `diff` and in the Action.** A new `unknown` alert is the normal outcome of any dependency bump in a project with one dynamic import (section 9), so failing on it by default would make the check unusable; `--fail-on unknown` is there for projects that want it, and then `unknown` alerts are listed as well. Outside a pull request (a push) there is no base, every counted alert of the head is listed, and nothing is posted.
+
+**Dry run and what is not tested.** The entrypoint reads everything from environment variables, so `tests/test_action.py` runs it in-process against a repository built by `fixtures/make_fixture.sh` (a base commit and two branches). The tests use a socket guard that fails on any connection, so they also show that the run uses no network, and a fake `gh` that records its arguments, so they show that dry run never calls `gh` and that a real run calls `gh pr comment <number> --body-file <file>`. Not tested: the YAML of `action.yml`, `actions/setup-python`, `actions/cache` and the real `gh` against a real pull request. I did not publish anything and never contacted GitHub's pull-request API, so those parts have only been checked for YAML syntax. The recorded cache `fixtures/cache` (960 KB: OSV answers, the five fix commits as hunks and old-side sources, and the unpacked jinja2 3.1.2 and markupsafe 2.1.3 files, jinja2 under its BSD-3 licence) is what makes the tests hermetic; without it the earlier sample-repo tests were skipped on a fresh clone.
+
+**The comment shows the witness path.** At most 10 frames (the first 5 and the last 5 when longer), because a developer decides in seconds whether the path is plausible. The path is the shortest firm path, not the only one.
+
+**SARIF (SPEC 10.2) and what I did not do.**
+- One rule per advisory group, one result per alert that is not `unreachable` (`error` for reachable, `warning` for unknown). Suppressed alerts are left out of SARIF instead of being exported as suppressed results: code scanning would show them in its "closed" tab and I would be sending hundreds of results nobody asked for. The JSON report has them all (`--show-all` for the table).
+- `security-severity` comes from the OSV severity word (CRITICAL 9.5, HIGH 8.0, MODERATE 5.5, LOW 3.0). SPEC said "CVSS base score when known": OSV carries a vector string, and computing a base score from a CVSS v3 or v4 vector is a second piece of code to get right (v4 needs the lookup tables). A mapped number is coarser and honest about it.
+- The primary location is the pin's line in the lockfile (the thing the developer can change). The code flow is the witness path: project frames carry the real file and the line of the `def`; dependency frames carry the path inside the unpacked wheel (`jinja2/filters.py`), which GitHub cannot open because that file is not in the repository. Only the frame text is useful there. To have the locations, the report grew a field `witness_locations` next to `witness`.
+- Validated against the official 2.1.0 schema with `jsonschema` (Draft 4, as the schema says), and a second test shows the validator rejects a document with a bad level and one without `version` (a validator that accepts everything would also pass the first test).
+
+**The label `reachable` is a statement about the whole call path, the comment says so.** On the fixture, the comment for the `do_attr` advisory is right, and the comments for two `do_xmlattr` advisories are correct only in a weak sense: the project never uses that filter, and Jinja registers every filter in a table when it is imported (section 9). A developer who reads the witness (`jinja2.filters:<module> -> jinja2.filters:do_xmlattr`) can see the reason. I kept it because the alternative is to hide what the tool cannot tell apart.
+
+## 17. What I would change first
+
+1. **The hazard rule** (section 13): the default keeps X at 17 %. Option `--hazards imported-only` gives 33 % with the same zero false negatives on 76 positives. Before changing the default I would want ground truth that does not come from tests (for example a few hundred alerts verified by running a small exercising script against the installed library).
+2. **Make class-hierarchy overrides weak** (`WindowsFileLock._acquire` on Linux). The function-level numbers say firm-only recall is 63.6 %, so making more edges weak would lower `reachable` further; I did not try it because it would turn the one precision problem I can name into a recall problem I cannot measure well.
+3. **Receiver types** (37 % of the function-level misses are call sites whose receiver type the graph could not infer). Python needs a real type inference pass; mine is deliberately local.
+4. **An offline matcher** against the OSV dump, so a first run works without network, and `Pipfile.lock`, `pdm.lock`, `pylock.toml`.
+5. **Template-aware or registry-aware edges** for libraries like Jinja, where the label depends on text outside Python.
