@@ -33,6 +33,12 @@ def installed(markers: str | None) -> bool:
         return True
 
 
+# `default` is the rule of SPEC 5.8.  `off` and `strict` bound it from both sides (E6).  `imported-only` and `direct-only`
+# narrow only the *generic* project-code hazards (a name nobody can predict: unknown-argument import, eval/exec/compile) to
+# packages that some module already imports, or that the project depends on directly; they are experiments of E6, not the default.
+HAZARD_MODES = ("default", "off", "strict", "imported-only", "direct-only")
+
+
 @dataclass
 class _Haz:
     node: Node
@@ -44,10 +50,11 @@ class _Haz:
 class Labeller:
     def __init__(self, inv: Inventory, prog: Program, cg: CallGraph, unavailable: dict[str, str],
                  weak: str = "unknown", hazards: str = "default"):
-        assert weak in ("unknown", "reachable", "dropped") and hazards in ("default", "off", "strict")
+        assert weak in ("unknown", "reachable", "dropped") and hazards in HAZARD_MODES
         self.inv, self.prog, self.cg, self.unavailable = inv, prog, cg, unavailable
         self.weak_mode, self.haz_mode = weak, hazards
         self.pkg = {(p.name, p.version): p for p in inv.packages}
+        self.direct = {p.name: p.direct for p in inv.packages}      # True / False / None (flat requirements: cannot say)
         self.dependents = inv.dependents()
         self.hazards: list[_Haz] = []     # over firm-reached nodes only: a weak edge is a guess, not a proof of execution
         self.mega: list[tuple[Node, str]] = []
@@ -81,6 +88,12 @@ class Labeller:
             ok = in_region if h.kind == "H2" else self._h1_relevant(h.detail or "", tops, groups, in_region)
             if self.haz_mode == "strict":
                 ok = True
+            generic = (h.kind == "H2" and h.detail == "code") or (h.kind == "H1" and (h.detail or "").endswith(":*"))
+            if ok and generic and h.dist is None:
+                if self.haz_mode == "imported-only" and not reached:
+                    ok = False
+                if self.haz_mode == "direct-only" and self.direct.get(dist) is False:
+                    ok = False
             if ok:
                 out.append(h)
         for n, name in self.mega:       # H3: an unresolved call to a method with the vulnerable method's name

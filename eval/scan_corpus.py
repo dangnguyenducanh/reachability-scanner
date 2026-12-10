@@ -41,6 +41,8 @@ CONFIGS = {
     "weak=dropped": ("dropped", "default", "loose", "all"),
     "hazards=off": ("unknown", "off", "loose", "all"),
     "hazards=strict": ("unknown", "strict", "loose", "all"),
+    "hazards=imported-only": ("unknown", "imported-only", "loose", "all"),
+    "hazards=direct-only": ("unknown", "direct-only", "loose", "all"),
     "symbols=verified-only": ("unknown", "default", "verified", "all"),
     "symbols=no-module-kind": ("unknown", "default", "nomodule", "all"),
     "symbols=drop-broad-fixes": ("unknown", "default", "nobroad", "all"),
@@ -75,9 +77,9 @@ def scan_repo(entry: dict) -> dict:
     out_file = OUT / f"{id_}.json"
     if out_file.exists():
         return json.loads(out_file.read_text())
-    root = ROOT / "data" / "corpus" / "checkout" / id_ / Path(entry["lock"]).parent
-    lock = ROOT / "data" / "corpus" / "checkout" / id_ / entry["lock"]
-    res: dict = {"full_name": entry["full_name"], "lock": entry["lock"], "format": entry["format"], "modes": {}}
+    root = ROOT / "data" / "corpus" / "checkout" / id_ / Path(entry["lockfile"]).parent
+    lock = ROOT / "data" / "corpus" / "checkout" / id_ / entry["lockfile"]
+    res: dict = {"full_name": entry["full_name"], "lock": entry["lockfile"], "format": entry["format"], "modes": {}}
 
     # ---- baseline: osv-scanner on the very same lockfile, median of 3 (cores 5-7, load recorded)
     runs = []
@@ -129,20 +131,32 @@ def scan_repo(entry: dict) -> dict:
     return res
 
 
-def main(names: list[str]) -> None:
-    rows = json.loads((ROOT / "corpus" / "repos.json").read_text())
-    todo = [r for r in rows if r["status"] == "accepted" and (not names or r["full_name"] in names)]
-    for r in todo:
-        t0 = time.perf_counter()
-        try:
-            scan_repo(r)
-            print(f"{r['full_name']}: done in {time.perf_counter() - t0:.0f}s (load {os.getloadavg()[0]:.0f})", flush=True)
-        except Exception as e:      # one repository must not stop the others; the failure is a result
-            import traceback
-            traceback.print_exc()
-            (OUT).mkdir(parents=True, exist_ok=True)
-            (OUT / f"{r['full_name'].replace('/', '__')}.error.txt").write_text(f"{type(e).__name__}: {e}")
+def main(names: list[str], follow: bool = False) -> None:
+    """follow: keep scanning newly accepted repositories while eval/run_corpus.py is still walking the pool."""
+    import subprocess
+    attempted: set[str] = set()
+    while True:
+        rows = json.loads((ROOT / "corpus" / "repos.json").read_text()) if (ROOT / "corpus" / "repos.json").exists() else []
+        todo = [r for r in rows if r["status"] == "accepted" and r["full_name"] not in attempted and (not names or r["full_name"] in names)]
+        for r in todo:
+            attempted.add(r["full_name"])
+            t0 = time.perf_counter()
+            try:
+                scan_repo(r)
+                print(f"{r['full_name']}: done in {time.perf_counter() - t0:.0f}s (load {os.getloadavg()[0]:.0f})", flush=True)
+            except Exception as e:      # one repository must not stop the others; the failure is a result
+                import traceback
+                traceback.print_exc()
+                OUT.mkdir(parents=True, exist_ok=True)
+                (OUT / f"{r['full_name'].replace('/', '__')}.error.txt").write_text(f"{type(e).__name__}: {e}")
+        if not follow:
+            return
+        if not todo:
+            if subprocess.run(["pgrep", "-f", "[r]un_corpus.py"], capture_output=True).returncode != 0:
+                return
+            time.sleep(30)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    args = [a for a in sys.argv[1:] if a != "--follow"]
+    main(args, "--follow" in sys.argv)

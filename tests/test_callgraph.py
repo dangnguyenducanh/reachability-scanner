@@ -146,6 +146,28 @@ def test_hazard_knob(tmp_path, mode, expect):
     assert a["label"] == expect
 
 
+GENERIC = {"app.py": "def main(name):\n    import importlib\n    return importlib.import_module(name)\n"}
+
+
+@pytest.mark.parametrize("mode,direct,expect", [("default", True, "unknown"), ("default", False, "unknown"),
+                                                 ("imported-only", True, "unreachable"),     # the distribution is never imported
+                                                 ("direct-only", True, "unknown"), ("direct-only", False, "unreachable"),
+                                                 ("direct-only", None, "unknown")])         # a flat requirements file cannot say: stay safe
+def test_narrowed_hazard_modes_only_touch_generic_project_hazards(tmp_path, mode, direct, expect):
+    prog, cg = build(tmp_path, GENERIC)
+    a = alert(DANGER)
+    inv = Inventory(packages=[Pkg("vulnlib", "1.0", direct, "uv.lock")])
+    label_alerts([a], inv, prog, cg, {}, hazards=mode)
+    assert a["label"] == expect
+
+
+def test_narrowed_modes_keep_a_hazard_that_names_the_package(tmp_path):
+    prog, cg = build(tmp_path, {"app.py": "def main():\n    import importlib\n    return importlib.import_module('vulnlib.core')\n"})
+    a = alert(DANGER)
+    label_alerts([a], INV, prog, cg, {}, hazards="imported-only")
+    assert a["label"] != "unreachable"      # a constant that names the distribution is not "generic": it stays
+
+
 def test_unavailable_source_and_marker_and_parse_error(tmp_path):
     prog, cg = build(tmp_path, {"app.py": "import vulnlib.core\n\ndef main():\n    return 1\n"})
     a = alert(DANGER)

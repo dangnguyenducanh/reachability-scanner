@@ -104,7 +104,7 @@ def common(sc: argparse.ArgumentParser) -> None:
     sc.add_argument("--jobs", type=int, default=4)
     # ablation switches (SPEC E6); the defaults are the method
     sc.add_argument("--weak", choices=["unknown", "reachable", "dropped"], default="unknown", help=argparse.SUPPRESS)
-    sc.add_argument("--hazards", choices=["default", "off", "strict"], default="default", help=argparse.SUPPRESS)
+    sc.add_argument("--hazards", choices=["default", "off", "strict", "imported-only", "direct-only"], default="default", help=argparse.SUPPRESS)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -33,7 +33,7 @@ CORES = "5-7"
 UV = Path.home() / ".local" / "bin" / "uv"
 TEST_SECONDS = 600          # SPEC said 1500; shortened because the whole corpus has to fit a working day on a host at load 30
 PER_TEST_SECONDS = 60
-MEM = "6g"
+MEM = "4g"
 # installed with --no-deps when the lockfile does not pin them (the project's own dev tools usually come from the lock)
 EXTRAS = ["pytest==8.4.2", "pluggy==1.6.0", "iniconfig==2.1.0", "packaging==25.0", "pygments==2.19.2",
           "coverage==7.18.0", "pytest-timeout==2.4.0"]
@@ -223,11 +223,30 @@ def cleanup(id_: str) -> None:
 
 
 def run(entry: dict, core: str | None = None, keep_venv: bool = False) -> dict:
-    """entry = a row of corpus/pool_ranked.json.  Resumable: a finished result.json is returned as is."""
+    """entry = a row of corpus/pool_ranked.json.  Resumable: a finished result.json is returned as is.
+    Several workers may walk the pool at once (the quota decisions are taken afterwards from the stored results);
+    a lock directory makes one of them compute a candidate while the others wait for its result."""
     id_ = rid(entry["full_name"])
     res_file = DATA / "gt" / id_ / "result.json"
-    if res_file.exists():
-        return json.loads(res_file.read_text())
+    lock = DATA / "gt" / f"{id_}.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        if res_file.exists():
+            return json.loads(res_file.read_text())
+        try:
+            os.mkdir(lock)
+            break
+        except FileExistsError:
+            if time.time() - lock.stat().st_mtime > 2700:     # stale lock of a dead worker
+                shutil.rmtree(lock, ignore_errors=True)
+            time.sleep(10)
+    try:
+        return _run_locked(entry, id_, res_file, core, keep_venv)
+    finally:
+        shutil.rmtree(lock, ignore_errors=True)
+
+
+def _run_locked(entry: dict, id_: str, res_file: Path, core: str | None, keep_venv: bool) -> dict:
     checkout = DATA / "corpus" / "checkout" / id_
     pins_file = DATA / "venvs" / f"{id_}.pins.txt"
     pins_file.parent.mkdir(parents=True, exist_ok=True)

@@ -105,5 +105,33 @@ def main(target: int = 30) -> None:
     print("accepted:", sum(fmt.values()), dict(fmt), flush=True)
 
 
+def precompute(target: int) -> None:
+    """Extra worker: run the container filters for candidates ahead of the decision walk.  It only fills the result cache
+    (data/gt/<id>/result.json); `main` takes every accept/reject decision, in hash order, from the stored results."""
+    i = 0
+    while True:
+        rows = json.loads(REPOS.read_text()) if REPOS.exists() else []
+        if sum(r["status"] == "accepted" for r in rows) >= target:
+            return
+        pool = pool_now()
+        todo = [e for e in pool if not (ROOT / "data" / "gt" / gt.rid(e["full_name"]) / "result.json").exists()
+                and not (ROOT / "data" / "gt" / f"{gt.rid(e['full_name'])}.lock").exists()]
+        if not todo:
+            if not filter_running():
+                return
+            time.sleep(20)
+            continue
+        e = todo[0]
+        print(f"[{datetime.datetime.now():%H:%M:%S}] precompute {e['full_name']}", flush=True)
+        try:
+            r = gt.run(e)
+            print(f"   -> {verdict(r)} passed={r.get('passed')}", flush=True)
+        except Exception as ex:
+            print(f"   -> error {ex}", flush=True)
+
+
 if __name__ == "__main__":
+    if "--precompute" in sys.argv:
+        precompute(int(sys.argv[sys.argv.index("--target") + 1]) if "--target" in sys.argv else 30)
+        sys.exit(0)
     main(int(sys.argv[sys.argv.index("--target") + 1]) if "--target" in sys.argv else 30)
