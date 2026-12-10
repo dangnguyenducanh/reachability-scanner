@@ -88,9 +88,10 @@ def entry_point_groups(dest: Path) -> set[str]:
 
 def analyse(root: Path, inv: Inventory, alerts: list[dict], sources: Sources, mode: str = "prod",
             manual: list[str] | None = None, jobs: int = 4, weak: str = "unknown", hazards: str = "default",
-            max_seconds: float = 600.0) -> tuple[dict, dict, dict]:
+            max_seconds: float = 600.0, keep: dict | None = None) -> tuple[dict, dict, dict]:
     """Call graph from the entry points through the project and every installed pin, then labels (in place).
-    Returns (entries, graph stats, seconds per phase)."""
+    Returns (entries, graph stats, seconds per phase).  `keep`, if given, receives the program and call graph so
+    that the evaluation can relabel the same graph under other settings without rebuilding it."""
     secs: dict[str, float] = {}
     t0 = time.perf_counter()
     live = [p for p in inv.packages if installed(p.markers)]
@@ -131,6 +132,8 @@ def analyse(root: Path, inv: Inventory, alerts: list[dict], sources: Sources, mo
     secs["label"] = time.perf_counter() - t0
     stats = cg.stats()
     stats["unavailable"] = unavailable
+    if keep is not None:
+        keep.update(prog=prog, cg=cg, entries=entries, unavailable=unavailable)
     return entries.to_dict(), stats, secs
 
 

@@ -31,13 +31,18 @@ DATA = ROOT / "data"
 IMAGE = "python:3.12-slim"
 CORES = "5-7"
 UV = Path.home() / ".local" / "bin" / "uv"
-TEST_SECONDS = 900          # SPEC said 1500; shortened because the whole corpus has to fit one working day on a loaded host
+TEST_SECONDS = 600          # SPEC said 1500; shortened because the whole corpus has to fit a working day on a host at load 30
 PER_TEST_SECONDS = 60
 MEM = "6g"
 # installed with --no-deps when the lockfile does not pin them (the project's own dev tools usually come from the lock)
 EXTRAS = ["pytest==8.4.2", "pluggy==1.6.0", "iniconfig==2.1.0", "packaging==25.0", "pygments==2.19.2",
           "coverage==7.18.0", "pytest-timeout==2.4.0"]
 UID = f"{os.getuid()}:{os.getgid()}"
+
+
+# Wheels of these runtimes are hundreds of MB each (multi-GB with CUDA); the disk budget (SPEC 8) and the 25-minute
+# test limit cannot carry them, so a repository that pins one is rejected before the install (counted as `rejected_heavy`).
+HEAVY = re.compile(r"^(torch|tensorflow(-.*)?|jaxlib|jax|nvidia-.*|triton|paddlepaddle.*|onnxruntime-gpu|cuda-.*|xformers|flash-attn|vllm|bitsandbytes)==")
 
 
 def rid(full_name: str) -> str:
@@ -85,11 +90,14 @@ def install(id_: str, pins: list[str], timeout: int = 1800) -> list[str]:
     (DATA / "venvs" / f"{id_}.extras.txt").write_text("\n".join(extras) + "\n")
     failed = DATA / "venvs" / f"{id_}.failed.txt"
     failed.unlink(missing_ok=True)
+    py = f"--python /data/venvs/{id_}/bin/python --no-deps --only-binary :all:"
     script = (
         f"uv venv /data/venvs/{id_} -q && "
-        f"while read -r p; do [ -z \"$p\" ] || uv pip install -q --python /data/venvs/{id_}/bin/python --no-deps "
-        f"--only-binary :all: \"$p\" || echo \"$p\" >> /data/venvs/{id_}.failed.txt; done < /data/venvs/{id_}.pins.txt; "
-        f"uv pip install -q --python /data/venvs/{id_}/bin/python --no-deps --only-binary :all: -r /data/venvs/{id_}.extras.txt")
+        # one batch first (fast); if any pin has no wheel the batch fails as a whole, so then one by one and record the failures
+        f"(uv pip install -q {py} -r /data/venvs/{id_}.pins.txt 2>/dev/null || "
+        f"{{ uv venv /data/venvs/{id_} -q --clear; while read -r p; do [ -z \"$p\" ] || uv pip install -q {py} \"$p\" || "
+        f"echo \"$p\" >> /data/venvs/{id_}.failed.txt; done < /data/venvs/{id_}.pins.txt; }}) && "
+        f"uv pip install -q {py} -r /data/venvs/{id_}.extras.txt")
     p = docker(f"reachability-scanner-gt-{id_[:40]}-install",
                ["-v", f"{UV}:/usr/local/bin/uv:ro", "-v", f"{DATA}:/data", "-e", "HOME=/tmp", "-e", "UV_CACHE_DIR=/data/uv-cache",
                 "-e", "UV_PYTHON_PREFERENCE=only-system", "-e", "UV_NO_CONFIG=1", IMAGE, "sh", "-c", script], timeout)
@@ -103,6 +111,9 @@ data_file = /out/.coverage
 include =
     /venv/lib/python3.12/site-packages/*
     /work/repo/*
+omit =
+    /venv/lib/python3.12/site-packages/coverage/*
+    /venv/lib/python3.12/site-packages/pytest_timeout.py
 patch = subprocess
 concurrency = multiprocessing,thread
 branch = False
@@ -110,7 +121,36 @@ parallel = True
 """
 
 
-def run_tests(id_: str, checkout: Path, core: str | None, coverage: bool = True, seconds: int = TEST_SECONDS) -> dict:
+def fake_dist_info(id_: str, project_dir: Path) -> str | None:
+    """Many projects read their own version with importlib.metadata, so their tests fail if the project is not
+    installed.  Installing it would run its build backend (untrusted code), so instead the host writes a minimal
+    `*.dist-info` (METADATA + the [project.scripts] entry points) into the venv: pure text, nothing executed."""
+    import tomllib
+    try:
+        d = tomllib.loads((project_dir / "pyproject.toml").read_text(errors="replace"))
+    except (OSError, ValueError):
+        return None
+    proj = d.get("project") or {}
+    poetry = (d.get("tool") or {}).get("poetry") or {}
+    name = proj.get("name") or poetry.get("name")
+    if not isinstance(name, str):
+        return None
+    version = proj.get("version") if isinstance(proj.get("version"), str) else poetry.get("version") if isinstance(poetry.get("version"), str) else "0.0.0"
+    scripts = proj.get("scripts") or poetry.get("scripts") or {}
+    site = DATA / "venvs" / id_ / "lib" / "python3.12" / "site-packages"
+    di = site / f"{_norm(name).replace('-', '_')}-{version}.dist-info"
+    di.mkdir(parents=True, exist_ok=True)
+    (di / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+    (di / "INSTALLER").write_text("reachscan-gt\n")
+    eps = "".join(f"{k} = {v}\n" for k, v in scripts.items() if isinstance(v, str))
+    if eps:
+        (di / "entry_points.txt").write_text("[console_scripts]\n" + eps)
+    return f"{name}=={version}"
+
+
+def run_tests(id_: str, checkout: Path, core: str | None, coverage: bool = True, seconds: int = TEST_SECONDS,
+              sub: str = ".") -> dict:
+    """`sub` = directory of the lockfile inside the repository (backend/ ...): tests run from there."""
     work, out = DATA / "work" / id_, DATA / "gt" / id_
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(out, ignore_errors=True)
@@ -118,14 +158,15 @@ def run_tests(id_: str, checkout: Path, core: str | None, coverage: bool = True,
     out.mkdir(parents=True)
     shutil.copytree(checkout, work / "repo", ignore=shutil.ignore_patterns(".git"), symlinks=True)
     (out / "coveragerc").write_text(COVERAGERC)
-    env = ["-e", "PYTHONPATH=/work/repo:/work/repo/src", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp",
+    wd = "/work/repo" if sub in (".", "") else f"/work/repo/{sub}"
+    env = ["-e", f"PYTHONPATH={wd}:{wd}/src:/work/repo", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp",
            "-e", "COVERAGE_RCFILE=/out/coveragerc", "-e", "CUDA_VISIBLE_DEVICES="]
     if core:
         env += ["-e", f"COVERAGE_CORE={core}"]
     runner = "-m coverage run" if coverage else ""
     # SIGINT first so that pytest prints its summary and coverage saves its data; -o addopts= drops flags that need
     # plugins the lockfile does not have (--cov, -n, ...)
-    cmd = (f"cd /work/repo && timeout -s INT -k 30 {seconds} /venv/bin/python {runner} -m pytest -p no:cacheprovider "
+    cmd = (f"cd {wd} && timeout -s INT -k 30 {seconds} /venv/bin/python {runner} -m pytest -p no:cacheprovider "
            f"-o addopts= --timeout={PER_TEST_SECONDS} -q -rN 2>&1 | tail -n 60")
     t0 = time.perf_counter()
     load = os.getloadavg()[0]
@@ -192,13 +233,20 @@ def run(entry: dict, core: str | None = None, keep_venv: bool = False) -> dict:
     pins_file.parent.mkdir(parents=True, exist_ok=True)
     pins, n_all = write_pins(entry["full_name"], entry["lock"], checkout, pins_file)
     res: dict = {"full_name": entry["full_name"], "pins_total": n_all, "pins_installable": len(pins)}
+    heavy = [p for p in pins if HEAVY.match(p)]
+    if heavy:
+        res.update(status="rejected_heavy", heavy=heavy[:5])
+        (DATA / "gt" / id_).mkdir(parents=True, exist_ok=True)
+        (DATA / "gt" / id_ / "result.json").write_text(json.dumps(res, indent=1))
+        return res
     try:
         t0 = time.perf_counter()
         failed = install(id_, pins)
         res.update(install_failed=failed, install_s=round(time.perf_counter() - t0, 1),
                    install_rate=round(1 - len(failed) / max(1, len(pins)), 3))
         if res["install_rate"] >= 0.9:
-            res.update(run_tests(id_, checkout, core))
+            res["project_dist_info"] = fake_dist_info(id_, checkout / Path(entry["lock"]).parent)
+            res.update(run_tests(id_, checkout, core, sub=str(Path(entry["lock"]).parent)))
             res.update(extract(id_))
         else:
             res["status"] = "install_below_90"

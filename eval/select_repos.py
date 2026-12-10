@@ -186,79 +186,93 @@ def checkout(full_name: str, sha: str, dest: Path) -> bool:
     return ok
 
 
-def filter_all(max_checkout_mb: int = 150) -> None:
+def judge(full_name: str, source: str, osv, osv_lock, max_checkout_mb: int) -> dict:
+    """Apply the cheap filters of SPEC 6.2.3 in their order to one candidate.  Cached in data/corpus/filter/<id>.json."""
     from reachscan.inventory import read_inventory
-    from reachscan.label import installed
+
+    cache = DATA / "filter" / (full_name.replace("/", "__") + ".json")
+    if cache.exists():
+        row = json.loads(cache.read_text())
+        row["source"] = source
+        return row
+    row = {"rank_hash": rank_key(full_name)[:12], "full_name": full_name, "source": source, "rejected_at": "", "detail": ""}
+    work = DATA / "checkout" / full_name.replace("/", "__")
+
+    def reject(stage: str, detail: str = "") -> dict:
+        row["rejected_at"], row["detail"] = stage, detail
+        shutil.rmtree(work, ignore_errors=True)   # disk budget: only survivors keep their checkout
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(row))
+        return row
+
+    pr_file = DATA / "probe" / (full_name.replace("/", "__") + ".json")
+    info = json.loads(pr_file.read_text()) if pr_file.exists() else {"error": "not_probed"}
+    if "error" in info:
+        return reject("probe", info["error"])
+    lock = choose_lock(info["locks"])
+    if lock is None:
+        return reject("lockfile", "no uv.lock/poetry.lock/requirements.txt at the root or in backend/server/app/api")
+    if not checkout(full_name, info["sha"], work):
+        return reject("checkout", "fetch of the probed commit failed")
+    mb = sum(f.stat().st_size for f in work.rglob("*") if f.is_file() and ".git" not in f.parts) / 1e6
+    if mb > max_checkout_mb:
+        return reject("size", f"checkout {mb:.0f} MB > {max_checkout_mb} MB")
+    lockpath = work / lock
+    try:
+        inv = read_inventory([lockpath], lockpath.parent)
+    except Exception as e:
+        return reject("lockfile", f"unreadable: {str(e)[:100]}")
+    row.update(lock=lock, format=lock.split("/")[-1], sha=info["sha"], pins=len(inv.packages))
+    if row["format"] == "requirements.txt":
+        lines = [ln for ln in lockpath.read_text(errors="replace").splitlines() if ln.strip() and not ln.strip().startswith(("#", "-"))]
+        row["pinned_share"] = round(len(inv.packages) / max(1, len(lines)), 2)
+        if len(inv.packages) < 10 or row["pinned_share"] < 0.8:
+            return reject("pins", f"{len(inv.packages)} pins, {row['pinned_share']:.0%} of lines pinned")
+    elif len(inv.packages) < 10:
+        return reject("pins", f"{len(inv.packages)} pins")
+    pyproject = lockpath.parent / "pyproject.toml"
+    if not py312_ok(pyproject.read_text(errors="replace") if pyproject.exists() else None):
+        return reject("python", "requires-python excludes 3.12")
+    try:
+        with osv_lock:                       # the OSV client keeps request counters: one candidate at a time
+            groups = osv.alerts(inv.packages)
+    except Exception as e:
+        return reject("osv", f"query failed: {str(e)[:100]}")
+    n_groups = sum(1 for g in groups if not g.malware)
+    row["alert_groups"] = n_groups
+    if n_groups < 2:
+        return reject("alerts", f"{n_groups} non-malware alert groups")
+    n_tests = sum(count_tests((work / t).read_text(errors="replace")) for t in info["test_files"][:3000] if (work / t).is_file())
+    row["tests_found"] = n_tests
+    if n_tests < 20:
+        return reject("tests", f"{n_tests} test functions found by ast")
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(row))
+    return row
+
+
+def filter_all(max_survivors: int = 100, max_checkout_mb: int = 150, workers: int = 6) -> None:
+    """Walk the pool in hash order, 'workers' candidates at a time, until `max_survivors` survived the cheap filters.
+    Candidates beyond that point are not looked at (the container walk accepts at most 30 and stops long before)."""
+    import threading
+
     from reachscan.osv import Osv
 
-    log: list[dict] = []
-    survivors: list[dict] = []
-    osv = Osv(ROOT / "data" / "cache")
+    osv, osv_lock = Osv(ROOT / "data" / "cache"), threading.Lock()
     pl = pool()
-    for full_name in sorted(pl, key=rank_key):
-        row = {"rank_hash": rank_key(full_name)[:12], "full_name": full_name, "source": pl[full_name]["source"], "rejected_at": "", "detail": ""}
-        log.append(row)
-
-        def reject(stage: str, detail: str = "") -> None:
-            row["rejected_at"], row["detail"] = stage, detail
-            shutil.rmtree(DATA / "checkout" / full_name.replace("/", "__"), ignore_errors=True)   # disk budget
-
-        pr_file = DATA / "probe" / (full_name.replace("/", "__") + ".json")
-        info = json.loads(pr_file.read_text()) if pr_file.exists() else {"error": "not_probed"}
-        if "error" in info:
-            reject("probe", info["error"])
-            continue
-        lock = choose_lock(info["locks"])
-        if lock is None:
-            reject("lockfile", "no uv.lock/poetry.lock/requirements.txt at the root or in backend/server/app/api")
-            continue
-        work = DATA / "checkout" / full_name.replace("/", "__")
-        if not checkout(full_name, info["sha"], work):
-            reject("checkout", "fetch of the probed commit failed")
-            continue
-        mb = sum(f.stat().st_size for f in work.rglob("*") if f.is_file() and ".git" not in f.parts) / 1e6
-        if mb > max_checkout_mb:
-            shutil.rmtree(work, ignore_errors=True)
-            reject("size", f"checkout {mb:.0f} MB > {max_checkout_mb} MB")
-            continue
-        lockpath = work / lock
-        try:
-            inv = read_inventory([lockpath], lockpath.parent)
-        except Exception as e:
-            reject("lockfile", f"unreadable: {str(e)[:100]}")
-            continue
-        row.update(lock=lock, format=lock.split("/")[-1], sha=info["sha"], pins=len(inv.packages))
-        if row["format"] == "requirements.txt":
-            lines = [ln for ln in lockpath.read_text(errors="replace").splitlines()
-                     if ln.strip() and not ln.strip().startswith(("#", "-"))]
-            row["pinned_share"] = round(len(inv.packages) / max(1, len(lines)), 2)
-            if len(inv.packages) < 10 or row["pinned_share"] < 0.8:
-                reject("pins", f"{len(inv.packages)} pins, {row['pinned_share']:.0%} of lines pinned")
-                continue
-        elif len(inv.packages) < 10:
-            reject("pins", f"{len(inv.packages)} pins")
-            continue
-        pyproject = (lockpath.parent / "pyproject.toml")
-        if not py312_ok(pyproject.read_text(errors="replace") if pyproject.exists() else None):
-            reject("python", "requires-python excludes 3.12")
-            continue
-        try:
-            groups = osv.alerts(inv.packages)
-        except Exception as e:
-            reject("osv", f"query failed: {str(e)[:100]}")
-            continue
-        n_groups = sum(1 for g in groups if not g.malware)
-        row["alert_groups"] = n_groups
-        if n_groups < 2:
-            reject("alerts", f"{n_groups} non-malware alert groups")
-            continue
-        n_tests = sum(count_tests((work / t).read_text(errors="replace")) for t in info["test_files"][:3000] if (work / t).is_file())
-        row["tests_found"] = n_tests
-        if n_tests < 20:
-            reject("tests", f"{n_tests} test functions found by ast")
-            continue
-        survivors.append({k: row[k] for k in ("full_name", "source", "sha", "lock", "format", "pins", "alert_groups", "tests_found", "rank_hash")})
-        print(f"survivor {len(survivors)}: {full_name} {lock} pins={row['pins']} groups={n_groups} tests={n_tests}", flush=True)
+    order = sorted(pl, key=rank_key)
+    log, survivors = [], []
+    with ThreadPoolExecutor(workers) as ex:
+        for i in range(0, len(order), workers):
+            chunk = order[i:i + workers]
+            for row in ex.map(lambda n: judge(n, pl[n]["source"], osv, osv_lock, max_checkout_mb), chunk):
+                log.append(row)
+                if not row["rejected_at"]:
+                    survivors.append({k: row[k] for k in ("full_name", "source", "sha", "lock", "format", "pins", "alert_groups", "tests_found", "rank_hash")})
+                    print(f"survivor {len(survivors)}: {row['full_name']} {row['lock']} pins={row['pins']} groups={row['alert_groups']} tests={row['tests_found']}", flush=True)
+            if len(survivors) >= max_survivors:
+                break
+            (CORPUS / "pool_ranked.json").write_text(json.dumps(survivors, indent=1))
     keys = list(dict.fromkeys(k for r in log for k in r))
     with (CORPUS / "selection_log.csv").open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=keys)
@@ -266,8 +280,8 @@ def filter_all(max_checkout_mb: int = 150) -> None:
         w.writerows(log)
     (CORPUS / "pool_ranked.json").write_text(json.dumps(survivors, indent=1))
     from collections import Counter
-    print(Counter(r["rejected_at"] or "survivor" for r in log))
+    print(f"walked {len(log)} of {len(order)} candidates in hash order", Counter(r["rejected_at"] or "survivor" for r in log))
 
 
 if __name__ == "__main__":
-    {"search": search, "probe": probe_all, "filter": filter_all}[sys.argv[1]]()
+    {"search": search, "probe": probe_all, "filter": filter_all}[sys.argv[1]](*([int(sys.argv[2])] if len(sys.argv) > 2 else []))

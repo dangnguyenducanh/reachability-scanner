@@ -14,7 +14,9 @@ import collections
 import datetime
 import json
 import shutil
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,6 +34,8 @@ def save(rows: list[dict]) -> None:
 def verdict(r: dict) -> str:
     if "error" in r:
         return "rejected_error"
+    if r.get("status") == "rejected_heavy":
+        return "rejected_heavy"
     if r.get("status") == "install_below_90":
         return "rejected_install"
     if r.get("passed", 0) < 20:
@@ -39,8 +43,16 @@ def verdict(r: dict) -> str:
     return "accepted"
 
 
+def pool_now() -> list[dict]:
+    return json.loads((ROOT / "corpus" / "pool_ranked.json").read_text())
+
+
+def filter_running() -> bool:
+    return subprocess.run(["pgrep", "-f", "[s]elect_repos.py filter"], capture_output=True).returncode == 0
+
+
 def main(target: int = 30) -> None:
-    pool = json.loads((ROOT / "corpus" / "pool_ranked.json").read_text())
+    pool = pool_now()
     rows: list[dict] = json.loads(REPOS.read_text()) if REPOS.exists() else []
     done = {r["full_name"]: r for r in rows}
     fmt, owner = collections.Counter(), collections.Counter()
@@ -49,7 +61,18 @@ def main(target: int = 30) -> None:
             fmt[r["format"]] += 1
             owner[r["full_name"].split("/")[0]] += 1
     for pass_ in (1, 2):
-        for rank, e in enumerate(pool):
+        rank = -1
+        while True:
+            # the cheap-filter walk may still be appending survivors (in hash order): wait for the next one
+            rank += 1
+            pool = pool_now()
+            if rank >= len(pool):
+                if filter_running():
+                    rank -= 1
+                    time.sleep(20)
+                    continue
+                break
+            e = pool[rank]
             if sum(fmt.values()) >= target:
                 break
             if e["full_name"] in done:
@@ -69,6 +92,9 @@ def main(target: int = 30) -> None:
             done[e["full_name"]] = row
             save(rows)
             print(f"   -> {v}: passed={r.get('passed')} install_rate={r.get('install_rate')} wall={r.get('wall_s')}s {r.get('error', '')}", flush=True)
+            cache = ROOT / "data" / "uv-cache"          # disk budget: the venvs are gone, so the cache is only a download cache
+            if cache.exists() and sum(f.stat().st_size for f in cache.rglob("*") if f.is_file()) > 3e9:
+                shutil.rmtree(cache, ignore_errors=True)
             if v == "accepted":
                 fmt[e["format"]] += 1
                 owner[o] += 1
