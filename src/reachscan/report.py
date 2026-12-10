@@ -1,11 +1,11 @@
-"""Collect alerts (advisory group + fix mapping + symbols) and render them.
+"""Collect alerts (advisory group + fix mapping + symbols), run the reachability analysis, render the result.
 
-Step 1 has no call graph yet: every alert that is not malware is labelled
-`unknown` with basis `not-yet-analysed`.  The label code of the next step
-replaces that one assignment.
+`collect` gives every alert the label `unknown` with basis `not-yet-analysed`; `analyse` builds the call graph
+from the entry points and `label_alerts` replaces that placeholder.
 """
 from __future__ import annotations
 
+import configparser
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -13,9 +13,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
+from .callgraph import CallGraph, Program
+from .entrypoints import find_entries, project_modules
 from .fixes import FixInfo, Fixes
 from .inventory import Inventory, Pkg
-from .osv import AlertGroup, Osv
+from .label import installed, label_alerts
+from .osv import AlertGroup, OfflineCacheMiss, Osv
 from .sources import SourceUnavailable, Sources, module_files
 from .symbols import SymbolResult, extract
 
@@ -70,7 +73,69 @@ def collect(inv: Inventory, osv: Osv, fixes: Fixes, sources: Sources, jobs: int 
     return alerts, t
 
 
-def build_report(root: str, inv: Inventory, alerts: list[dict], seconds: dict, entries: dict | None = None) -> dict:
+def entry_point_groups(dest: Path) -> set[str]:
+    """Entry-point groups a distribution registers (its `entry_points.txt`): plugin lookups by group are hazard H1."""
+    groups: set[str] = set()
+    for f in dest.glob("*.dist-info/entry_points.txt"):
+        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            cp.read(f, encoding="utf-8")
+        except (configparser.Error, UnicodeDecodeError):
+            continue
+        groups.update(cp.sections())
+    return groups
+
+
+def analyse(root: Path, inv: Inventory, alerts: list[dict], sources: Sources, mode: str = "prod",
+            manual: list[str] | None = None, jobs: int = 4, weak: str = "unknown", hazards: str = "default",
+            max_seconds: float = 600.0) -> tuple[dict, dict, dict]:
+    """Call graph from the entry points through the project and every installed pin, then labels (in place).
+    Returns (entries, graph stats, seconds per phase)."""
+    secs: dict[str, float] = {}
+    t0 = time.perf_counter()
+    live = [p for p in inv.packages if installed(p.markers)]
+    dest: dict[str, Path] = {}
+    unavailable: dict[str, str] = {}
+
+    def get(p: Pkg):
+        try:
+            return p, sources.fetch(p), None
+        except (SourceUnavailable, OfflineCacheMiss) as e:  # a missing source never hides an alert: it becomes `unknown`
+            return p, None, str(e) or type(e).__name__
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
+        for p, d, err in ex.map(get, live):
+            if d is not None:
+                dest.setdefault(p.name, d)
+            else:
+                unavailable.setdefault(p.name, err)
+    secs["sources"] = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    prog = Program()
+    prog.add(project_modules(root), None)
+    for name, d in dest.items():
+        prog.add({m: d / rel for m, rel in module_files(d).items()}, name)
+        prog.dist_groups[name] = entry_point_groups(d)
+    entries = find_entries(prog, root, mode, manual)
+    prog.closure(sorted({m for m, _q in entries.nodes}))
+    prog.forget_unloaded_trees()
+    secs["parse"] = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    cg = CallGraph(prog, max_seconds=max_seconds)
+    cg.run(entries.nodes)
+    secs["graph"] = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    label_alerts(alerts, inv, prog, cg, unavailable, weak, hazards)
+    secs["label"] = time.perf_counter() - t0
+    stats = cg.stats()
+    stats["unavailable"] = unavailable
+    return entries.to_dict(), stats, secs
+
+
+def build_report(root: str, inv: Inventory, alerts: list[dict], seconds: dict, entries: dict | None = None,
+                 graph: dict | None = None) -> dict:
     return {
         "schema": 1,
         "tool": {"name": "reachscan", "version": __version__},
@@ -80,7 +145,7 @@ def build_report(root: str, inv: Inventory, alerts: list[dict], seconds: dict, e
         "inventory": {"lockfiles": inv.lockfiles, "packages": [p.to_dict() for p in inv.packages],
                       "skipped": [s.to_dict() for s in inv.skipped]},
         "alerts": alerts,
-        "stats": {"seconds": {k: round(v, 3) for k, v in seconds.items()}},
+        "stats": {"seconds": {k: round(v, 3) for k, v in seconds.items()}, **({"graph": graph} if graph else {})},
     }
 
 
@@ -96,6 +161,31 @@ def render_table(report: dict, show_all: bool = False) -> str:
         out.append(f"{a['id']:<24} {a['package'] + '==' + a['version']:<22} {a['label']:<14} {a['basis']:<18} {syms}")
     for s in report["inventory"]["skipped"]:
         out.append(f"skipped: {s['text']} ({s['reason']}) in {s['lockfile']}")
+    return "\n".join(out)
+
+
+def explain(report: dict, alerts: list[dict]) -> str:
+    out = []
+    for a in alerts:
+        m = a["mapping"]
+        out += [f"{a['id']}  {a['package']}=={a['version']}  severity {a['severity'] or '-'}",
+                f"  {a['summary']}",
+                f"  aliases: {', '.join(a['aliases']) or '-'}",
+                f"  fixed in: {', '.join(a['fixed_versions']) or '-'}",
+                f"  label: {a['label']}  basis: {a['basis']}",
+                f"  entries: {report['entries']['mode']} ({report['entries']['count']})"]
+        if m["tier"]:
+            out.append(f"  fix commit ({m['tier']}): {', '.join(m['commits'])}" + ("  [broad fix]" if m["broad_fix"] else ""))
+        if m["unmapped_reason"]:
+            out.append(f"  no vulnerable function: {m['unmapped_reason']}")
+        for s in a["symbols"]:
+            out.append(f"  symbol: {s['module']}:{s['qualname']}  ({s['kind']}, {s['confidence']})")
+        if a["witness"]:
+            out.append("  path from an entry point:")
+            out += [f"    {'->' if i else '  '} {f}" for i, f in enumerate(a["witness"])]
+        for h in a["hazards"]:
+            out.append(f"  hazard {h['kind']} in {h['where']}" + (f" ({h['detail']})" if h["detail"] else ""))
+        out.append("")
     return "\n".join(out)
 
 

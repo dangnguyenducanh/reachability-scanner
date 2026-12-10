@@ -1,4 +1,4 @@
-"""Command line: `reachscan inventory` and `reachscan scan` (more subcommands come with later steps)."""
+"""Command line: `reachscan inventory`, `scan`, `explain` (`diff` and SARIF come with the product step)."""
 from __future__ import annotations
 
 import argparse
@@ -40,19 +40,31 @@ def cmd_inventory(args) -> int:
     return 0
 
 
-def cmd_scan(args) -> int:
+def _scan(args) -> tuple[dict, list[dict]] | int:
+    """Shared by `scan` and `explain`.  Returns (report, alerts) or an exit code."""
     t0 = time.perf_counter()
-    inv = read_inventory(_lockfiles(args), Path(args.path))
+    root = Path(args.path)
+    inv = read_inventory(_lockfiles(args), root)
     cache = _cache_dir(args)
     osv = Osv(cache, args.offline, args.refresh)
+    sources = Sources(cache, args.offline, args.refresh)
     try:
-        alerts, secs = rep.collect(inv, osv, Fixes(cache, args.offline, args.refresh),
-                                   Sources(cache, args.offline, args.refresh), args.jobs)
+        alerts, secs = rep.collect(inv, osv, Fixes(cache, args.offline, args.refresh), sources, args.jobs)
     except OfflineCacheMiss as e:
         print(f"reachscan: --offline and not in cache: {e}", file=sys.stderr)
         return 3
+    entries, graph, more = rep.analyse(root, inv, alerts, sources, args.entries, args.entry, args.jobs,
+                                       args.weak, args.hazards)
+    secs.update(more)
     secs["total"] = time.perf_counter() - t0
-    report = rep.build_report(str(args.path), inv, alerts, secs)
+    return rep.build_report(str(args.path), inv, alerts, secs, entries, graph), alerts
+
+
+def cmd_scan(args) -> int:
+    r = _scan(args)
+    if isinstance(r, int):
+        return r
+    report, alerts = r
     if args.format == "json":
         text = rep.dumps(report)
     elif args.format == "table":
@@ -68,6 +80,33 @@ def cmd_scan(args) -> int:
     return 1 if any(a["label"] in fail for a in alerts) else 0
 
 
+def cmd_explain(args) -> int:
+    r = _scan(args)
+    if isinstance(r, int):
+        return r
+    report, _alerts = r
+    hits = [a for a in report["alerts"] if args.alert_id == a["id"] or args.alert_id in a["aliases"]]
+    if not hits:
+        print(f"reachscan: no alert {args.alert_id} in this project", file=sys.stderr)
+        return 2
+    print(rep.explain(report, hits))
+    return 0
+
+
+def common(sc: argparse.ArgumentParser) -> None:
+    sc.add_argument("path", nargs="?", default=".")
+    sc.add_argument("--lockfile", action="append")
+    sc.add_argument("--entries", choices=["prod", "tests", "library"], default="prod")
+    sc.add_argument("--entry", action="append", metavar="MODULE:FUNC", help="explicit entry point (repeatable)")
+    sc.add_argument("--cache-dir")
+    sc.add_argument("--offline", action="store_true")
+    sc.add_argument("--refresh", action="store_true")
+    sc.add_argument("--jobs", type=int, default=4)
+    # ablation switches (SPEC E6); the defaults are the method
+    sc.add_argument("--weak", choices=["unknown", "reachable", "dropped"], default="unknown", help=argparse.SUPPRESS)
+    sc.add_argument("--hazards", choices=["default", "off", "strict"], default="default", help=argparse.SUPPRESS)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="reachscan")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -76,18 +115,17 @@ def main(argv: list[str] | None = None) -> int:
     inv.add_argument("--lockfile", action="append")
     inv.add_argument("--json", action="store_true")
     inv.set_defaults(fn=cmd_inventory)
-    sc = sub.add_parser("scan", help="alerts with vulnerable symbols")
-    sc.add_argument("path", nargs="?", default=".")
-    sc.add_argument("--lockfile", action="append")
+    sc = sub.add_parser("scan", help="alerts with vulnerable symbols and reachability labels")
+    common(sc)
     sc.add_argument("--format", choices=["table", "json", "sarif"], default="table")
     sc.add_argument("--output")
     sc.add_argument("--fail-on", choices=["reachable", "unknown", "any", "none"], default="none")
-    sc.add_argument("--cache-dir")
-    sc.add_argument("--offline", action="store_true")
-    sc.add_argument("--refresh", action="store_true")
     sc.add_argument("--show-all", action="store_true")
-    sc.add_argument("--jobs", type=int, default=4)
     sc.set_defaults(fn=cmd_scan)
+    ex = sub.add_parser("explain", help="why one alert got its label: symbols, fix commit, witness path")
+    ex.add_argument("alert_id")
+    common(ex)
+    ex.set_defaults(fn=cmd_explain)
     args = ap.parse_args(argv)
     try:
         return args.fn(args)
