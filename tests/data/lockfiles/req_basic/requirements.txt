@@ -1,0 +1,14 @@
+# fixture: extras, markers, comments, a VCS requirement, an unpinned line, an editable install
+--index-url https://pypi.org/simple
+--extra-index-url https://example.invalid/simple
+Jinja2==3.1.2            # inline comment
+requests[security,socks]==2.31.0 ; python_version >= "3.8"
+PyYAML == 5.3.1
+colorama==0.4.6 ; sys_platform == "win32"
+Flask_Cors==3.0.9
+git+https://github.com/example/private-lib.git@v1.2.0#egg=private-lib
+https://example.invalid/pkgs/thing-1.0.tar.gz
+urllib3>=1.26
+numpy
+-e .
+./local/pkg

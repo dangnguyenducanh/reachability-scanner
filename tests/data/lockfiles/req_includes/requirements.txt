@@ -1,0 +1,5 @@
+-r base.txt
+-r dev/extra.txt
+-c constraints.txt
+pillow==9.0.0
+requests>=2.0

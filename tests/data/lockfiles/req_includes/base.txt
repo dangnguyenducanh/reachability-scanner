@@ -1,0 +1,4 @@
+# base includes the top file again: the cycle guard must stop this
+-r requirements.txt
+markupsafe==2.1.3
+django==3.2.0

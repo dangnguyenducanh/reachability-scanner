@@ -1,0 +1,20 @@
+[tool.poetry]
+name = "demo-markers"
+version = "0.1.0"
+description = "fixture"
+authors = ["x <x@example.com>"]
+package-mode = false
+
+[tool.poetry.dependencies]
+python = ">=3.9,<4"
+urllib3 = "1.26.5"
+colorama = { version = "0.4.6", markers = "sys_platform == 'win32'" }
+pywin32 = { version = "306", markers = "sys_platform == 'win32'" }
+pillow = { version = "9.0.0", optional = true }
+
+[tool.poetry.extras]
+imaging = ["pillow"]
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

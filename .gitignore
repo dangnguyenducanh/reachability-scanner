@@ -1,5 +1,5 @@
 # data, caches, outputs that must never be committed
-data/
+/data/
 logs/
 build/
 dist/

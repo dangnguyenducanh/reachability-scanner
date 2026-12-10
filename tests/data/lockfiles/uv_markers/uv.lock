@@ -1,0 +1,59 @@
+version = 1
+revision = 5
+requires-python = ">=3.9"
+resolution-markers = [
+    "python_full_version >= '3.10'",
+    "python_full_version < '3.10'",
+]
+
+[[package]]
+name = "colorama"
+version = "0.4.6"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "demo-uv-markers"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "importlib-metadata", marker = "python_full_version < '3.10'" },
+    { name = "urllib3" },
+]
+
+[package.optional-dependencies]
+imaging = [
+    { name = "pillow" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "colorama", marker = "sys_platform == 'win32'", specifier = "==0.4.6" },
+    { name = "importlib-metadata", marker = "python_full_version < '3.10'", specifier = "==4.13.0" },
+    { name = "pillow", marker = "extra == 'imaging'", specifier = "==9.0.0" },
+    { name = "urllib3", specifier = "==1.26.5" },
+]
+provides-extras = ["imaging"]
+
+[[package]]
+name = "importlib-metadata"
+version = "4.13.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "zipp" },
+]
+
+[[package]]
+name = "pillow"
+version = "9.0.0"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "urllib3"
+version = "1.26.5"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "zipp"
+version = "3.23.1"
+source = { registry = "https://pypi.org/simple" }
