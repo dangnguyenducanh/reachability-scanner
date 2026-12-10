@@ -27,6 +27,7 @@ from pathlib import Path
 MODULE, MAIN = "<module>", "<main>"
 FIRM, WEAK = 0, 1
 MAX_CANDIDATES = 20            # more same-named methods than this: record the name as "megamorphic" instead of guessing
+FAST_AFTER = 50_000            # type-inference computations in one node expansion before cycle-cut results are reused (see Analyzer._cached)
 Node = tuple[str, str]
 
 _BUILTINS = set(dir(builtins))
@@ -349,6 +350,10 @@ class Program:
 
 # ------------------------------------------------------------------------------------------ analysis
 
+class BudgetExceeded(Exception):
+    """The time budget ran out inside one node expansion."""
+
+
 class Facts:
     """What executing one node does: edges, hazards, names of megamorphic calls."""
     __slots__ = ("edges", "hazards", "mega")
@@ -385,6 +390,10 @@ class Analyzer:
         self._busy: set = set()
         self._hits = 0
         self._depth = 0
+        self._work = 0                       # computations (cache misses) since the current node expansion began
+        self.recursion_errors: list[Node] = []
+        self._tmp: dict[tuple, object] = {}  # results of cut cycles, kept only until the node expansion ends
+        self.deadline: float | None = None   # perf_counter() value after which BudgetExceeded is raised
         self._subs: dict[tuple, list[tuple]] | None = None
         self._mbn: dict[str, list[Node]] | None = None
         self._ann_cache: dict[str, ast.expr | None] = {}
@@ -398,6 +407,11 @@ class Analyzer:
         if bk in self._busy:
             self._hits += 1
             return default
+        if bk in self._tmp:
+            return self._tmp[bk]
+        self._work += 1
+        if self.deadline is not None and not self._work & 1023 and time.perf_counter() > self.deadline:
+            raise BudgetExceeded()
         self._busy.add(bk)
         self._depth += 1
         hits = self._hits
@@ -409,6 +423,11 @@ class Analyzer:
         # a result computed while a cycle was cut short may be incomplete: keep it only at the top
         if self._hits == hits or self._depth == 0:
             memo[key] = r
+        elif self._work > FAST_AFTER:
+            # Without this, a function that reassigns the same variables many times (numerical code) recomputes every
+            # value once per cut cycle: exponential time.  After FAST_AFTER computations in one node the incomplete
+            # result is reused until the node is done.  Ordinary nodes never get here, so their results are unchanged.
+            self._tmp[bk] = r
         return r
 
     def mod_ctx(self, m: Module) -> Ctx:
@@ -500,10 +519,17 @@ class Analyzer:
             if name in c.methods:
                 res.append(self.func(c.module, c.methods[name]))
                 break
-            for e in c.class_attrs.get(name, ()):   # `__repr__ = __str__` style aliases
-                for v in self.ev(e, self.mod_ctx(self.prog.mods[c.module]), base=True):
-                    if v[0] == "func":
-                        res.append(self.func(v[1], v[2]))
+            bk = ("alias", ck, name)
+            if bk in self._busy:                    # `x = Cls.x` evaluates the lookup it is part of: stop the cycle
+                continue
+            self._busy.add(bk)
+            try:
+                for e in c.class_attrs.get(name, ()):   # `__repr__ = __str__` style aliases
+                    for v in self.ev(e, self.mod_ctx(self.prog.mods[c.module]), base=True):
+                        if v[0] == "func":
+                            res.append(self.func(v[1], v[2]))
+            finally:
+                self._busy.discard(bk)
             if res:
                 break
         if cha:
@@ -1068,6 +1094,19 @@ class Analyzer:
         mod = self.prog.mods.get(m)
         if mod is None:                         # unparsable file: reached, nothing known about its body
             return r
+        self._work = 0
+        self._tmp.clear()
+        try:
+            self._expand(n, mod, r)
+        except RecursionError:
+            # Python's stack ran out inside type inference.  What was recorded so far stays; the rest of the body is
+            # unknown, which is the same as dynamic code (H2) for the distribution this node belongs to.
+            r.hazards.append(("H2", "code"))
+            self.recursion_errors.append(n)
+        return r
+
+    def _expand(self, n: Node, mod: Module, r: Facts) -> None:
+        m, q = n
         if q == MODULE:
             parent = m.rpartition(".")[0]
             for p in self.import_chain(parent) if parent else ():
@@ -1080,7 +1119,6 @@ class Analyzer:
             f = mod.funcs.get(q)                # a manual --entry may name a function that does not exist
             for d in f.defs if f else ():
                 self.stmts(d.body, Ctx(mod, f, r), None)
-        return r
 
 
 class CallGraph:
@@ -1100,7 +1138,11 @@ class CallGraph:
         seen_edges = 0
         while q:
             n = q.popleft()
-            facts = self.an.expand(n)
+            try:
+                facts = self.an.expand(n)
+            except BudgetExceeded:             # one node alone used the rest of the time budget
+                self.exceeded = "seconds"
+                break
             seen_edges += len(facts.edges)
             for t, s in facts.edges.items():
                 if s == WEAK and not allow_weak:
@@ -1115,6 +1157,7 @@ class CallGraph:
 
     def run(self, entries: list[Node]) -> None:
         t0 = time.perf_counter()
+        self.an.deadline = t0 + self.max_seconds
         self.firm = self._bfs(entries, False, t0)
         if not self.exceeded:
             self.weak = self._bfs(entries, True, t0)
@@ -1132,4 +1175,5 @@ class CallGraph:
 
     def stats(self) -> dict:
         return {"nodes": len(self.weak), "edges": self.n_edges, "modules": len(self.prog.mods),
-                "parse_errors": len(self.prog.errors), "exceeded": self.exceeded}
+                "parse_errors": len(self.prog.errors), "exceeded": self.exceeded,
+                "recursion_errors": len(self.an.recursion_errors)}

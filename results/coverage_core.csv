@@ -1,0 +1,7 @@
+repo,run,wall_s,passed,failed,timed_out,load_average
+Textualize/rich,plain pytest,8.7,956,0,False,52.6
+Textualize/rich,coverage default core,10.1,956,0,False,50.7
+Textualize/rich,coverage sysmon,7.7,954,2,False,50.0
+python-poetry/poetry,plain pytest,98.1,3363,6,False,52.2
+python-poetry/poetry,coverage default core,130.8,3363,6,False,46.4
+python-poetry/poetry,coverage sysmon,101.6,3363,6,False,46.6

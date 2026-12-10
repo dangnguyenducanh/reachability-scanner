@@ -206,3 +206,50 @@ def test_unresolved_names_never_create_edges_to_unrelated_functions(tmp_path):
     a = alert(DANGER)
     label_alerts([a], INV, prog, cg, {})
     assert a["label"] == "unreachable"
+
+
+# ---- termination: found on real corpus repositories (a class attribute that aliases itself; numerical code with many reassignments)
+SELF_ALIAS = {"app.py": "from vulnlib.core import Engine\n\nclass B:\n    m = B.m\n\ndef main():\n    B().m()\n    Engine()\n"}
+
+
+def test_class_attribute_that_aliases_itself_terminates(tmp_path):
+    prog, cg = build(tmp_path, SELF_ALIAS)
+    assert not cg.an.recursion_errors            # the cycle is cut, not caught by the RecursionError net
+    assert ("app", "main") in cg.firm
+
+
+def test_recursion_error_becomes_a_hazard_not_a_crash(tmp_path, monkeypatch):
+    from reachscan import callgraph
+    prog = None
+    orig = callgraph.Analyzer.stmts
+    def boom(self, body, ctx, prefix, main=False):
+        if ctx.func is not None and ctx.func.qualname == "main":
+            raise RecursionError
+        return orig(self, body, ctx, prefix, main)
+    monkeypatch.setattr(callgraph.Analyzer, "stmts", boom)
+    prog, cg = build(tmp_path, {"app.py": "def main():\n    pass\n"})
+    assert cg.an.recursion_errors == [("app", "main")]
+    assert ("H2", "code") in cg.an._facts[("app", "main")].hazards
+
+
+def test_time_budget_stops_inside_a_node():
+    from reachscan.callgraph import Analyzer, BudgetExceeded
+    an = Analyzer(Program())
+    an.deadline = 0.0                            # long past
+    an._work = 1023                              # the clock is read when the count reaches a multiple of 1024
+    with pytest.raises(BudgetExceeded):
+        an._cached("mod", ("m", "x"), lambda: ())
+
+
+def test_reusing_cut_cycle_results_keeps_the_micro_benchmark(monkeypatch, tmp_path):
+    """FAST_AFTER = 0 switches the per-node reuse on everywhere: no case may change its label."""
+    from reachscan import callgraph
+    monkeypatch.setattr(callgraph, "FAST_AFTER", 0)
+    from test_callgraph_cases import CASES, parse_case
+    bad = []
+    for i, case in enumerate(CASES):
+        head, _ = parse_case(case)
+        alert, _ = run_case(case, tmp_path / str(i))
+        if alert["label"] != head["expect"]:
+            bad.append((case.stem, alert["label"], head["expect"]))
+    assert not bad
