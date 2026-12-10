@@ -203,14 +203,14 @@ python eval/fetch_corpus.py --dest <dir> tarpas/pytest-testmon     # checked: HE
 - **Cleanup.** No container, image, volume, background job or git worktree exists (`docker ps -a --filter name=reachability-scanner` empty). Deleted the gitignored leftovers `.venv-jarvis`, `.venv-pycg` (rebuild: `sh eval/build_backend_venvs.sh`), `data/scan-repos` (rebuild: `sh eval/fetch_scan_repos.sh`), `data/demo-cache`, `data/scan-out`, `data/scan_old`. `data/venvs` is empty. `data/` is 4.5 GB, under the 10 GB budget (cache 2.6 GB, corpus checkouts 0.8 GB, pkgsrc 0.7 GB, git 0.3 GB); `.venv` (the product's own environment) is kept. `git status` is clean and no tracked file is larger than 400 KB.
 
 ### CV bullet wording (filled only from `results/summary.json`)
-> Built a reachability-aware dependency scanner for Python projects (OSV advisories, fix-commit function mapping, call-graph analysis). On 30 open-source repos it removed 17 % of osv-scanner's alerts (production entry points; 9 points from packages never imported, 8 points from environment markers, 0.04 points from call-graph paths, and 64 % of the rest stay `unknown`) and kept 76 of 76 vulnerable functions that the repos' own test suites executed (71 labelled `reachable` rather than `unknown`), verified automatically under coverage in an offline container; shipped as a CLI (JSON, SARIF) and a GitHub Action that comments on PRs adding a reachable vulnerability.
+> Built a reachability-aware dependency scanner for Python projects (OSV advisories, fix-commit function mapping, call-graph analysis). On 30 open-source repos it removed 17 % of osv-scanner's alerts (production entry points; 9 points from packages never imported, 8 points from environment markers, 0.04 points from call-graph paths, and 78 % of the kept alerts stay `unknown`) and kept 76 of 76 alerts whose vulnerable function the repos' own test suites executed (71 labelled `reachable` rather than `unknown`), verified automatically under coverage in an offline container; shipped as a CLI (JSON, SARIF) and a GitHub Action that comments on PRs adding a reachable vulnerability.
 
 [N] = `n_repos` 30, [X] = `X_pooled` 0.1726, [Z] = 76, [Y] = 76 and `Y_strict` = 71. "Hand-verified" is reworded as the template in SPEC 6.5 says. The shorter form "cut alerts by 17 %" without the split would overstate what the call graph did; the split is in the bullet on purpose. Not claimed: any rate for vulnerabilities in code that tests do not run.
 
 ### Problems and open items after step 4
 - The Action has not run on GitHub (decision 44).
 - The label `reachable` flags registry-style functions (`do_xmlattr` in the fixture) and class-hierarchy overrides; the PR comment shows the witness so that a reader can see why.
-- `unknown` is 64 % of the kept alerts; it is never hidden and `--fail-on unknown` is opt-in.
+- `unknown` is 78 % of the kept alerts (64 % of all osv-scanner alerts); it is never hidden and `--fail-on unknown` is opt-in.
 - Not built: offline matcher, `Pipfile.lock`, `pdm.lock`, `pylock.toml`. `--entries tests` and `library` modes are not offered by the Action beyond the `entries` input.
 - Re-running the whole evaluation takes hours and gives slightly different numbers (OSV, PyPI, host load).
 

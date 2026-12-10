@@ -195,7 +195,7 @@ Everything below is in `results/` (written by `eval/evaluate.py` unless another 
 | removed: not installed (marker false) | 199 | 8.0 % |
 | removed: no path in the call graph | 1 | 0.04 % |
 
-Reduction X = 17.3 % pooled (macro average over repositories 23.3 %, bootstrap 95 % interval 12.2 to 36.6 %, per-repository range 0 to 100 %). **Almost none of it comes from the call graph**: 8.0 points are markers (not installed), 9.2 points are packages that no reached module imports, 0.04 points are a call graph proving that an imported package never reaches the vulnerable function. The unknown share (64 %) is above the 50 % my own risk table (SPEC 12) named as the point to explain.
+Reduction X = 17.3 % pooled (macro average over repositories 23.3 %, bootstrap 95 % interval 12.2 to 36.6 %, per-repository range 0 to 100 %). **Almost none of it comes from the call graph**: 8.0 points are markers (not installed), 9.2 points are packages that no reached module imports, 0.04 points are a call graph proving that an imported package never reaches the vulnerable function. The unknown share (64 % of all osv-scanner alerts, 78 % of the kept ones) is above the 50 % my own risk table (SPEC 12) named as the point to explain.
 
 **Why unknown dominates: the hazard rule.** Of the 1,593 unknown alerts, 1,087 are `hazard:*`, 344 `unmapped-imported` (mapping failed and the package is imported), 162 `symbol-weak-path`. For the 1,087 hazard alerts, the first hazard sits in project code for 65 % (H1: 426, H2: 284) and in a dependency for 35 % (H1: 346, H3: 22, H2: 9). The ablation (E6, `results/ablations.csv`, `eval/make_plots.py` right panel):
 
