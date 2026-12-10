@@ -39,6 +39,16 @@ _BENIGN_DECO = {"property", "staticmethod", "classmethod", "abstractmethod", "ov
                 "lru_cache", "cache", "cached_property", "contextmanager", "asynccontextmanager", "setter",
                 "getter", "deleter", "override", "total_ordering", "abstractproperty"}
 _PROPERTY_DECO = {"property", "cached_property", "abstractproperty"}
+# methods Python calls implicitly (operators, str(), iteration, `with`, indexing...).  We do not model each protocol;
+# instead every instantiated class gets a weak edge to its protocol methods, so none of them is called "unreachable"
+_PROTOCOL = {"__str__", "__repr__", "__bool__", "__len__", "__iter__", "__next__", "__getitem__", "__setitem__",
+             "__delitem__", "__contains__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__hash__",
+             "__add__", "__radd__", "__sub__", "__mul__", "__truediv__", "__floordiv__", "__mod__", "__and__", "__or__",
+             "__xor__", "__neg__", "__pos__", "__invert__", "__abs__", "__int__", "__float__", "__index__", "__format__",
+             "__bytes__", "__getattr__", "__getattribute__", "__setattr__", "__delattr__", "__get__", "__set__",
+             "__delete__", "__call__", "__enter__", "__exit__", "__aenter__", "__aexit__", "__aiter__", "__anext__",
+             "__await__", "__del__", "__reversed__", "__copy__", "__deepcopy__", "__reduce__", "__getstate__",
+             "__setstate__", "__class_getitem__", "__init_subclass__", "__set_name__", "__missing__", "__fspath__"}
 # H1: calls that load code chosen at run time
 _H1_IMPORT = {"importlib.import_module", "importlib.__import__", "builtins.__import__"}
 _H1_ENTRY = {"importlib.metadata.entry_points", "importlib_metadata.entry_points", "pkg_resources.iter_entry_points",
@@ -720,9 +730,15 @@ class Analyzer:
             if v[0] == "func":
                 fa.edge((v[1], v[2]), FIRM)
             elif v[0] == "cls":
+                key = (v[1], v[2])
                 for name in ("__init__", "__new__", "__post_init__"):
-                    for f in self.find_methods((v[1], v[2]), name, cha=not v[3]):
+                    for f in self.find_methods(key, name, cha=not v[3]):
                         fa.edge((f.module, f.qualname), FIRM)
+                for ck in self.mro(key):        # implicit callers of protocol methods and properties: weak
+                    c = self.cls(ck)
+                    for name, q in c.methods.items():
+                        if name in _PROTOCOL or self.func(c.module, q).is_prop:
+                            fa.edge((c.module, q), WEAK)
 
     # -------------------------------------------------- evaluation
     def ev(self, e: ast.expr, ctx: Ctx, base: bool = False) -> list:
@@ -900,6 +916,28 @@ class Analyzer:
         else:
             self.hazard("H1", f"{sub}-prefix:{got[0]}", ctx)
 
+    def dispatch_on(self, bv: list, name_expr: ast.expr, ctx: Ctx) -> None:
+        """`getattr(obj, "visit_" + kind)` on an object of a known class: weak edges to the methods (own, inherited,
+        overriding) whose names start with the part of the name that is known (the visitor idiom)."""
+        fa = ctx.facts
+        if fa is None:
+            return
+        got = self.const_str(name_expr, ctx)
+        prefix = got[0] if got else ""
+        for v in bv:
+            for ck in list(self.mro((v[1], v[2]))) + self.subclasses((v[1], v[2])):
+                c = self.cls(ck)
+                for name, q in c.methods.items():
+                    if name.startswith(prefix):
+                        fa.edge((c.module, q), WEAK)
+                mctx = self.mod_ctx(self.prog.mods[c.module])
+                for name, exprs in c.class_attrs.items():      # `visit_If = visit_Block = _simple_visit` aliases
+                    if name.startswith(prefix):
+                        for e in exprs:
+                            for fv in self.ev(e, mctx, base=True):
+                                if fv[0] == "func":
+                                    fa.edge((fv[1], fv[2]), WEAK)
+
     def builtin_call(self, name: str, e: ast.Call, ctx: Ctx) -> list | None:
         a = e.args
         if name == "super":
@@ -924,8 +962,11 @@ class Analyzer:
             self.ev(a[1], ctx)
             # only a lookup can hand back something that is then called; hasattr/setattr/delattr execute no
             # lookup result (a property getter run by hasattr is ignored), so they are not hazards
-            if name == "getattr" and not (isinstance(a[0], ast.Name) and a[0].id == "self"):   # self.* is the class's own, known set
-                self.hazard("H2", "lookup", ctx)
+            if name == "getattr":
+                if bv and all(v[0] in ("inst", "cls") for v in bv):
+                    self.dispatch_on(bv, a[1], ctx)         # receiver type known: only its own methods can be found
+                else:
+                    self.hazard("H2", "lookup", ctx)
             return []
         if name in ("eval", "exec", "compile"):
             self.children(e, ctx)

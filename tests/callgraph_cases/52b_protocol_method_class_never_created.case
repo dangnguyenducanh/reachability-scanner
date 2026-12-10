@@ -1,0 +1,14 @@
+# expect: unreachable
+# basis: no-path
+# vuln: vulnlib.core:Box.__getitem__
+# why: twin: the class is imported but never instantiated or referenced, so none of its methods can run
+=== proj/app.py
+import vulnlib.core
+
+def main():
+    return 1
+=== dist/vulnlib/__init__.py
+=== dist/vulnlib/core.py
+class Box:
+    def __getitem__(self, i):
+        return i

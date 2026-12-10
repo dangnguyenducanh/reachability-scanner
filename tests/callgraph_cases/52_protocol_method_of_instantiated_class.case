@@ -1,0 +1,15 @@
+# expect: unknown
+# basis: symbol-weak-path
+# vuln: vulnlib.core:Box.__getitem__
+# why: x[0] calls __getitem__ implicitly; operators are not modelled, so an instantiated class keeps weak edges to them
+=== proj/app.py
+from vulnlib.core import Box
+
+def main():
+    b = Box()
+    return b[0]
+=== dist/vulnlib/__init__.py
+=== dist/vulnlib/core.py
+class Box:
+    def __getitem__(self, i):
+        return i

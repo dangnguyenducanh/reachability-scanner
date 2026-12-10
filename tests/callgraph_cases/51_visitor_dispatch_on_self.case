@@ -1,0 +1,17 @@
+# expect: unknown
+# basis: symbol-weak-path
+# vuln: vulnlib.core:Walker.visit_Name
+# why: getattr(self, "visit_" + kind) can reach every visit_* method of the class
+=== proj/app.py
+from vulnlib.core import Walker
+
+def main(node):
+    Walker().visit(node)
+=== dist/vulnlib/__init__.py
+=== dist/vulnlib/core.py
+class Walker:
+    def visit(self, node):
+        return getattr(self, "visit_" + type(node).__name__)(node)
+
+    def visit_Name(self, node):
+        return 1

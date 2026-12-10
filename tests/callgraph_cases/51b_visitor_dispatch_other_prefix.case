@@ -1,0 +1,20 @@
+# expect: unreachable
+# basis: no-path
+# vuln: vulnlib.core:Walker.leave_Name
+# why: twin: the known prefix "visit_" excludes methods that do not start with it
+=== proj/app.py
+from vulnlib.core import Walker
+
+def main(node):
+    Walker().visit(node)
+=== dist/vulnlib/__init__.py
+=== dist/vulnlib/core.py
+class Walker:
+    def visit(self, node):
+        return getattr(self, "visit_" + type(node).__name__)(node)
+
+    def visit_Name(self, node):
+        return 1
+
+    def leave_Name(self, node):
+        return 2
