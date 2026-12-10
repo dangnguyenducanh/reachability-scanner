@@ -129,12 +129,13 @@ Wheels and sdists are unpacked with a whitelist (`*.py`, `*.pyi`, `METADATA`, `R
 | H3 megamorphic dispatch | a call `x.m()` with unknown receiver and more than 20 methods named `m` | `m` is the simple name of a vulnerable method |
 | H4 | parse error or no source in the vulnerable distribution | always |
 
-What this rule costs, measured (`results/ablation_step2.csv`, cold fill, then offline runs of the same projects with the hazard rule switched):
+What this rule costs, measured (`results/ablation_step2.csv`, `python eval/ablate_real.py`; a cold fill, then offline runs of the same project with the hazard rule switched):
 
 | project | alerts | default | hazards off | note |
 |---|---|---|---|---|
 | beets | 30 (all filelock 4.2.6) | 0 reachable, 30 unknown, 0 unreachable | 0 reachable, 0 unknown, 30 unreachable | one `compile`/`eval` in the project's template engine (`beets.util.functemplate`) makes every alert unknown |
 | poetry | 30 (all filelock 4.2.9) | 15 reachable, 15 unknown, 0 unreachable | 15 reachable, 2 unknown, 13 unreachable | `getattr(self._current, name)` in filelock itself (`_delegate_to_current`) and two lookups in poetry's console code |
+| textual | 162 (13 packages) | 31 reachable, 131 unknown, 0 unreachable | 31 reachable, 18 unknown, 113 unreachable | `importlib.import_module(<name from an environment variable>)` in `App.get_driver_class` |
 
 Both rows are the same trade-off seen from two sides. With the rule, a project that calls `eval` anywhere cannot get an `unreachable` label for any package that has no import path to it, and that is safe but costs alert reduction. Without it, `unreachable` would claim something the analysis cannot know. I keep the rule for the first evaluation round (SPEC E6 measures `--hazards off` against the dynamic ground truth) and decide after the false-negative review whether `eval`/`exec` in project code should apply only to packages that are already imported. I did not change it now: tuning the rule on three projects before any ground truth exists would be fitting it to what I saw.
 
@@ -163,5 +164,9 @@ Read this with three cautions. (1) The benchmark is mine and its expectations en
 | healthchecks (486b7b1) | 15 | 38 | 6,590 / 42,570 | 0 (every pin is the current release) | 5.8 s | 2.2 s |
 | poetry (3e3f182) | 77 | 5 | 9,364 / 46,955 | 30, all filelock | 28.4 s | 5.1 s |
 | beets (34723d8) | 187 | 40 | 16,414 / 83,408 | 30, all filelock | 91.2 s | 15.8 s |
+| searxng (4101794), extra | 17 | 69 | 4,844 / 17,387 | 0 | 8.8 s | 2.0 s |
+| textual (5e5b7ef), extra | 111 | 28 | 6,648 / 50,350 | 162: 31 reachable, 131 unknown, 0 unreachable | 123.0 s | 7.8 s |
 
-All three are far inside the 60 s warm / 5 min cold budget, but they are not a hard test: the alert sets are small, because current lockfiles are mostly current releases. Cost is dominated by unpacking and parsing the sources of the reached distributions (beets: 61 s of the cold 91 s are downloads, 10 s of the warm 16 s are parsing). The corpus of step 3 is chosen so that vulnerable pins exist.
+The two extra rows are in `results/timing_step2_more.csv` and `results/scan_labels_step2_more.csv`. The three required runs and the two extra ones are far inside the 60 s warm / 5 min cold budget, but they are not a hard test: the alert sets are small, because current lockfiles are mostly current releases. Cost is dominated by unpacking and parsing the sources of the reached distributions (beets: 61 s of the cold 91 s are downloads, 10 s of the warm 16 s are parsing). The corpus of step 3 is chosen so that vulnerable pins exist.
+
+**What the textual run shows about the hazard rule.** 131 of 162 alerts are `unknown` and none is `unreachable`. 112 of them are dev-tool packages that no entry imports (gitpython 37, filelock 31, virtualenv 21, aiohttp 20, black 3, ...), and what keeps them `unknown` is `textual.app:App.get_driver_class`, which calls `importlib.import_module(driver_import)` on a name read from an environment variable: the argument is unknown, so any installed package could be loaded (H1). That is a correct reading of the code and still a poor result for a scanner: one honest dynamic import turns every unimported dependency into `unknown`. On the three real projects with alerts (poetry, beets, textual) the number of alerts labelled `unreachable` under the default rule is 0 of 222; with the hazard rule off it is 13 (poetry) + 30 (beets) + 113 (textual) = 156 of 222, and the 15 + 0 + 31 `reachable` stay the same (`results/ablation_step2.csv`). I treat this as the main open design question of the evaluation: SPEC E6 will show whether the dynamic ground truth ever contradicts an `unreachable` that the hazard rule had held back, and that number decides whether H1 with a fully unknown argument keeps applying to packages that no module of the program imports.

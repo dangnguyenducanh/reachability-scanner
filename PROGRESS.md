@@ -1,9 +1,10 @@
 # Progress
 
 ## Status
+- 2026-12-10: **Build step 2 (M3 reachability) done.** Entry points, call graph, labels, `explain`, JSON report with labels and witness paths, 84-case micro-benchmark (100 %), sample repos, three real-project scans (plus two extra), comparison with JARVIS and PyCG, DESIGN.md sections 7 to 11. Step 3 (evaluation) has not started. Nothing is running; no container was used.
 - 2026-12-10: **Build step 1 (M1 and M2) done.** `reachscan inventory` and `reachscan scan --format json|table` work from a lockfile to alerts with vulnerable symbols; every non-malware alert is labelled `unknown`, basis `not-yet-analysed` (no call graph yet). 75 tests pass. Steps 2 to 4 (call graph and labels, evaluation, product and README) have not started.
 - Nothing is running: no background job, no container (Docker was not used in this step), `data/timing-cache` removed. `data/` is 879 MB (pkgsrc 522, git history 249, osv 39, osv-scanner binary 56, fixes 15).
-- Build steps: 4 (see SPEC.md section 15).
+- Build steps: 4 (see SPEC.md section 15); step 2 done.
 
 ## Decisions
 Spec-time decisions 1 to 10 are in SPEC.md section 2 (product is stdlib plus `packaging`; own AST call graph with JARVIS/PyCG only as comparison; OSV HTTP API; fix commits via plain git; labels and edge strengths; test-suite ground truth in `python:3.12-slim --network none`; pre-registered corpus rule; osv-scanner v2.7.1 baseline; "hand-verified" reworded; cores 5-7). Decisions taken during step 1, with reasons (DESIGN.md has the long form):
@@ -66,6 +67,50 @@ PYTHONNOUSERSITE=1 taskset -c 5-7 .venv/bin/python eval/parity.py tests/data/loc
   Cold time is network (OSV, git fetches, PyPI downloads). Before the OSV record downloads were parallelised the same cold runs took 22.2 s and 154.9 s.
 - **Suspicious results examined.** The first scan of req_hashes showed `certifi:<module>`, `idna.package_data:<module>`, `urllib3._version:<module>`: those fixes bump `__version__`; version lines are now trivial (test added) and the alerts report `no_function`. The gold result of 100 % looked too good: see the gold paragraph. The sample's 14 % `no_py_changes` looked high: it is the tensorflow family.
 - Mutation spot checks (8 deliberate breakages of the code, tests run): 4 caught at once; 4 survived. Three led to added tests (direct URL requirements, longest module suffix, git hardening flags); the fourth (removing the `..` check in the zip guard) is an equivalent mutant because a second check on the resolved path rejects the same member.
+
+## Build step 2: reachability (M3)
+
+Decisions taken in step 2 (reasons in DESIGN.md sections 7 to 11):
+23. **Two search passes, two strengths.** `reachable` needs a firm path; a weak-only path is `unknown` with the weak path as witness; hazards turn `unreachable` into `unknown`. Class-hierarchy overrides are firm (SPEC 5.6); this makes `WindowsFileLock._acquire` reachable from a Linux program (poetry). Left as is until the ground truth can say whether it is a false positive.
+24. **Protocol methods and `getattr(obj, "prefix" + x)` on a known class give weak edges** instead of nothing or a hazard (two cases found while writing the benchmark: a visitor class and an `__iter__` implemented in a dependency).
+25. **The hazard rule of SPEC 5.8 is implemented as written and not tuned** on the three real projects (reason: no ground truth yet). Its cost is the main open question (below).
+26. **Comparison venvs.** `.venv-jarvis` (Python 3.13) and `.venv-pycg` (Python 3.10 from `/usr/bin/python3.10`; PyCG 0.0.8 needs `setuptools<81` for `pkg_resources`, added to `eval/requirements-pycg.txt`). Both tools analyse one source tree, so the adapter copies project and dependency sources into one tree. Built by `eval/build_backend_venvs.sh`.
+27. **Real projects for the timing runs** are plain shallow clones at pinned commits (`eval/fetch_scan_repos.sh`): healthchecks, poetry, beets (required three) and searxng, textual (extra, because the first three have few alerts).
+
+### Commands and results (host load average 33 to 50 throughout; cores 5-7)
+```
+PYTHONNOUSERSITE=1 .venv/bin/python -m pytest -q                       # 194 passed (callgraph cases: 84)
+taskset -c 5-7 sh eval/build_backend_venvs.sh                          # .venv-jarvis, .venv-pycg
+taskset -c 5-7 .venv/bin/python eval/backends_micro.py results/backends_micro.csv      # also writes *_summary.csv
+taskset -c 5-7 .venv/bin/python eval/time_reach.py results/timing_step2.csv results/scan_labels_step2.csv data/scan-repos/{healthchecks,poetry,beets}
+taskset -c 5-7 .venv/bin/python eval/time_reach.py results/timing_step2_more.csv results/scan_labels_step2_more.csv data/scan-repos/{searxng,textual}
+taskset -c 5-7 .venv/bin/python eval/ablate_real.py results/ablation_step2.csv data/scan-repos/{beets,poetry,textual}
+```
+- **Micro-benchmark** (`tests/callgraph_cases/`, 84 cases: 42 expect `reachable`, 29 `unreachable` twins, 13 `unknown`): own analysis 84 of 84 (a benchmark I wrote together with the analysis: a regression test, not an accuracy estimate; it grew while I read real code, e.g. cases 15d to 15f, 16d, 16e, 41b, 41c, 49, 49b, 51, 51b, 52, 52b). Each case runs in under 5 ms.
+- **Mutation spot check**: 6 deliberate breakages (weak edges counted as firm, `TYPE_CHECKING` bodies analysed, `__main__` block merged into the module node, pure lookups counted as hazards for unimported packages, marker evaluation off, CHA off) were all caught by the existing tests.
+- **JARVIS and PyCG on the same cases** (`results/backends_micro_summary.csv`): of the 42 reachable cases JARVIS finds 24 and PyCG 21; each reports 1 of the 29 twins as reachable (`21b`: they run the `__main__` block on import); on the 13 dynamic cases both say "unreachable" (they have no `unknown`). No tool failed to run after the adapter fix (the first run had 1 adapter error each, an entry file inside a package). Many misses are by definition (my benchmark counts a function passed as an argument as called). Total 5.9 s (JARVIS) and 12.5 s (PyCG) for 84 cases at load 50. DESIGN.md section 10 has the caveats. The comparison on real repositories is E5, step 3.
+- **Sample repos** (`fixtures/sample-repo`, `fixtures/sample-repo-unused`, both pinned to `jinja2==3.1.2`): `do_attr` advisory GHSA-cpwx-vrp4-4pq7 is `reachable` (`symbol-path`) in the first; all 5 advisories of the second are `unreachable` (`package-not-imported`). Not what I expected: `do_xmlattr` is also `reachable` in the first, because Jinja registers all filters in a dict at import (address taken); documented in DESIGN.md section 9.
+- **Real projects** (`results/timing_step2.csv`, `results/scan_labels_step2.csv`; cold = empty cache, warm = `--offline`, median of 3):
+
+| project | pins | alerts | reachable / unknown / unreachable | cold | warm median (min to max) |
+|---|---|---|---|---|---|
+| healthchecks | 15 | 0 | 0 / 0 / 0 | 5.8 s | 2.2 s (2.05 to 2.30) |
+| poetry | 77 | 30 (filelock) | 15 / 15 / 0 | 28.4 s | 5.1 s (4.98 to 5.34) |
+| beets | 187 | 30 (filelock) | 0 / 30 / 0 | 91.2 s | 15.8 s (14.39 to 15.84) |
+| searxng (extra) | 17 | 0 | 0 / 0 / 0 | 8.8 s | 2.0 s (1.86 to 2.05) |
+| textual (extra) | 111 | 162 | 31 / 131 / 0 | 123.0 s | 7.8 s (6.79 to 7.92) |
+
+  All inside the budgets (60 s warm, 5 min cold). They are not a stress test: healthchecks and searxng pin current releases (0 alerts, so no fix or symbol work), and the alerts of poetry and beets are all filelock.
+- **Suspicious results examined.** (1) beets: 30 of 30 `unknown`. Cause: one `compile`/`eval` in the project's template engine (H2). With `--hazards off` all 30 become `unreachable`. (2) textual: 0 of 162 `unreachable`. Cause: `App.get_driver_class` imports a module named by an environment variable (H1, unknown argument), which applies to every package. With hazards off, 113 of 162 are `unreachable`. (3) poetry: 15 `reachable` all through overrides of `BaseFileLock._acquire`, one of them the Windows class. The rule is doing what SPEC 5.8 says; the result is that on these three projects it leaves 0 of 222 alerts `unreachable` (156 of 222 with the rule off, `results/ablation_step2.csv`). No decision yet: step 3 must show whether the ground truth ever contradicts an `unreachable` that the rule withheld.
+- Weak edges matter little here: `--weak reachable` changes 1 alert (poetry) and 10 (textual) from `unknown` to `reachable`; `--weak dropped` changes nothing.
+
+### Problems and open items after step 2
+- **Hazard rule too coarse for real projects** (above): the answer to "alerts cut by X %" depends on it. First thing to look at after the ground truth exists (E6).
+- **Registries and CHA make `reachable` generous** (jinja filters, Windows lock class): precision of `reachable` is a lower bound anyway (SPEC 5.9) and the ground-truth positives are what I can check.
+- **The call-graph benchmark passes 100 % by construction.** The real test is the false-negative review in step 3.
+- The micro-benchmark counts `unknown` as "kept" for my tool; JARVIS and PyCG cannot say `unknown`.
+- Exit-code and `explain` behaviour are tested only on cached recordings and the two sample repos.
+- Files left on disk: `data/scan-repos` (165 MB), `data/demo-cache`, `.venv-jarvis`, `.venv-pycg`; step 3 needs the venvs, so I kept them. `data/` is 1.3 GB.
 
 ## Homework facts used by the spec (measured 2026-12-10)
 - OSV PyPI dump: 27,243 records, 12,169 `MAL-`; of 14,453 non-malware non-withdrawn advisories 8,527 (59.0 %) have a GitHub commit URL or GIT range.

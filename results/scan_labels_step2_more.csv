@@ -1,0 +1,3 @@
+project,pins,alerts,reachable,unknown,unreachable,not_applicable,entries_mode,entries,nodes,edges,with_symbols
+searxng,17,0,0,0,0,0,prod,69,4844,17387,0
+textual,111,162,31,131,0,0,prod,28,6648,50350,107

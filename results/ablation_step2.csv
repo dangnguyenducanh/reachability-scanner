@@ -9,3 +9,8 @@ poetry,hazards_off,30,15,2,13,0
 poetry,hazards_strict,30,15,15,0,0
 poetry,weak_as_reachable,30,16,14,0,0
 poetry,weak_dropped,30,15,15,0,0
+textual,default,162,31,131,0,0
+textual,hazards_off,162,31,18,113,0
+textual,hazards_strict,162,31,131,0,0
+textual,weak_as_reachable,162,41,121,0,0
+textual,weak_dropped,162,31,131,0,0
