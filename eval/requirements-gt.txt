@@ -1,0 +1,4 @@
+# installed into every ground-truth venv (inside the container) with --no-deps,
+# only if the target project's lock did not already pin the package
+coverage==7.18.0
+pytest-timeout==2.4.0

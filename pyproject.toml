@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reachscan"
+version = "0.1.0"
+description = "Reachability-aware dependency vulnerability scanner for Python projects"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "dangnguyenducanh" }]
+# The product depends on one third-party package; everything else is stdlib
+# (urllib for HTTP, tomllib for lockfiles, ast for analysis, zipfile/tarfile for sources).
+dependencies = ["packaging>=24.0"]
+
+[project.optional-dependencies]
+# tests + SARIF schema validation
+dev = ["pytest>=8.0", "jsonschema>=4.0"]
+# evaluation scripts (run on the host; the container side only needs eval/requirements-gt.txt)
+eval = ["coverage==7.18.0", "matplotlib>=3.9", "pandas>=2.2"]
+
+[project.scripts]
+reachscan = "reachscan.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

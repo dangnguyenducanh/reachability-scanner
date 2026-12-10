@@ -1,0 +1,2 @@
+# isolated venv .venv-jarvis (Python 3.13): jarviscg drags in pytest, deepdiff and setuptools
+jarviscg==0.1.0rc7

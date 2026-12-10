@@ -1,0 +1,26 @@
+# data, caches, outputs that must never be committed
+data/
+logs/
+build/
+dist/
+private/
+.venv/
+.venv-*/
+node_modules/
+corpora/crashes
+*.db
+*.sqlite
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.uv-cache/
+# large generated outputs (the small CSV/JSON/PNG under results/ are committed)
+results/raw/
+*.zip
+*.tar.gz
+*.whl
