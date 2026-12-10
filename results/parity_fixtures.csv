@@ -1,0 +1,10 @@
+lockfile,pins_reachscan,pins_osv_scanner,vuln_pins_reachscan,vuln_pins_osv_scanner,groups_reachscan,groups_osv_scanner,only_reachscan,only_osv_scanner,pins_only_reachscan,pins_only_osv_scanner,cause,osv_scanner_seconds,load1,date
+poetry_basic/poetry.lock,16,16,5,5,15,15,,,,,,1.3,30.6,2026-12-10
+poetry_groups/poetry.lock,19,19,4,4,18,18,,,,,,1.36,30.6,2026-12-10
+poetry_markers/poetry.lock,4,4,2,2,64,64,,,,,,2.3,30.6,2026-12-10
+req_basic/requirements.txt,5,7,4,5,14,26,,urllib3==1.26,,numpy==;urllib3==1.26,osv-scanner treats `urllib3>=1.26` as a pin of 1.26 and lists `numpy` with an empty version; reachscan skips unpinned requirements and prints them,1.82,29.5,2026-12-10
+req_hashes/requirements.txt,4,4,4,4,18,18,,,,,,1.6,29.5,2026-12-10
+req_includes/requirements.txt,5,5,4,4,96,100,requests==2.31.0,requests==2.0,requests==2.31.0,requests==2.0,"`requests>=2.0` is pinned to 2.31.0 by constraints.txt (pip semantics, reachscan); osv-scanner ignores -c files and reports the lower bound 2.0",2.68,30.0,2026-12-10
+uv_basic/uv.lock,22,22,4,4,14,14,,,,,,0.98,30.0,2026-12-10
+uv_markers/uv.lock,5,5,2,2,64,64,,,,,,3.29,30.0,2026-12-10
+uv_sources/uv.lock,3,6,1,1,2,2,,,,fromgit==1.0.0;localpkg==0.0.1;vendored==0.0.1,osv-scanner lists git and local workspace packages as pins (no vulnerabilities); reachscan skips them and prints them as skipped,1.06,31.8,2026-12-10
