@@ -140,3 +140,9 @@ def test_dependency_function_soundness_counts_executed_functions_the_graph_misse
     r = tr.dependency_functions(t, [("pkg", "1.0")], CG)
     assert (r["executed"], r["reached_firm"], r["reached_firm_or_weak"]) == (2, 1, 1)
     assert r["missed"] == [["pkg", "1.0", "pkg.mod", "g", False]]     # g ran in a test but no edge leads to it
+
+
+def test_test_runner_packages_are_left_out_of_the_ground_truth():
+    from evaluate import HARNESS
+    assert all(HARNESS.match(n) for n in ("pytest", "pytest-cov", "pytest-asyncio", "pluggy", "coverage", "iniconfig"))
+    assert not any(HARNESS.match(n) for n in ("requests", "pytesseract", "urllib3", "pypdf"))

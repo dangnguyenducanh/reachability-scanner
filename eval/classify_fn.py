@@ -110,7 +110,7 @@ def main(path: Path) -> None:
         w = csv.DictWriter(f, fieldnames=keys)
         w.writeheader()
         w.writerows(rows)
-    c = collections.Counter((r["config"], r["root_cause"]) for r in rows)
+    c = collections.Counter((r["config"] + ("/" + r["kind"] if r.get("kind") else ""), r["root_cause"]) for r in rows)
     with path.with_name(path.stem + "_classes.csv").open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["config", "root_cause", "count"])

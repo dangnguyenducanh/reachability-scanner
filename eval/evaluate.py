@@ -128,6 +128,7 @@ def evaluate(out: Path) -> dict:
     # ---------------- E3 per repo (prod entries) and E4 (test entries) ground-truth join
     per_repo, gt_rows, fn_rows, conf = [], [], [], collections.Counter()
     tier_rows = collections.Counter()
+    harness_total = 0        # alerts of test-runner packages left out of V and Z
     sym_exec: dict[tuple[str, str], dict] = {}            # (repo id, alert key) -> {"syms": [(sym dict, status)], ...}
     for d in data:
         scan, truth, repo = d["scan"], d["truth"], d["repo"]
@@ -152,6 +153,9 @@ def evaluate(out: Path) -> dict:
             funcs = [s for s in a["symbols"] if s["kind"] == "function"]
             pin = inv.get((a["package"], a["version"]))
             if a["label"] == "not_applicable" or not funcs or pin is None or a["basis"] == "not-installed":
+                continue
+            if HARNESS.match(a["package"]):          # every test run executes the runner: not evidence about the code under test
+                harness_total += 1
                 continue
             st = [(s, truth.symbol(a["package"], a["version"], s)) for s in a["symbols"]]
             sym_exec[(d["id"], k)] = {"syms": st}
@@ -197,7 +201,7 @@ def evaluate(out: Path) -> dict:
     # ---------------- soundness table
     Zt, Yt, Yst = tot["dynamic_positives"], tot["positives_kept"], tot["positives_reachable"]
     sound = [{"repo": r["repo"], "V": r["verifiable"], "Z": r["dynamic_positives"], "Y_kept": r["positives_kept"], "Y_strict_reachable": r["positives_reachable"]} for r in per_repo]
-    sound.append({"repo": "POOLED", "V": tot["verifiable"], "Z": Zt, "Y_kept": Yt, "Y_strict_reachable": Yst})
+    sound.append({"repo": "POOLED", "V": tot["verifiable"], "alerts_of_test_runner_packages_left_out": harness_total, "Z": Zt, "Y_kept": Yt, "Y_strict_reachable": Yst})
     write_csv(out / "soundness.csv", sound)
     reach_V = sum(conf[("reachable", e)] for e in ("executed", "not_executed"))
 
@@ -205,7 +209,7 @@ def evaluate(out: Path) -> dict:
     abl = []
     for name, (weak, haz, symbols, tiers) in CONFIGS.items():
         kept = A_tot = 0
-        v = z = y = ys = 0
+        v = z = y = ys = vu = 0
         n_unknown_prod = 0
         for d in data:
             scan, truth = d["scan"], d["truth"]
@@ -230,17 +234,21 @@ def evaluate(out: Path) -> dict:
                 if any(t in ("no_data", "file_mismatch") for t in st) and "executed" not in st:
                     continue
                 v += 1
+                vu += tl[k] == "unreachable"
                 if "executed" in st:
                     z += 1
                     y += tl[k] in ("reachable", "unknown")
                     ys += tl[k] == "reachable"
-                    if tl[k] == "unreachable" and name in FN_CONFIGS:
+                    if tl[k] != "reachable" and name in FN_CONFIGS:
+                        # a positive the firm-edge analysis did not call reachable: a false negative if the label is `unreachable`,
+                        # otherwise a "firm miss" that a weak edge, a hazard or an unmapped import kept
                         basis_tests = {kk: b for kk, _l, b in scan["modes"]["tests"]["variants"][name]}[k]
-                        fn_rows.append({"config": name, "repo": d["repo"]["full_name"], "alert": k, "package": a["package"], "version": a["version"],
+                        fn_rows.append({"config": name, "kind": "false negative" if tl[k] == "unreachable" else "firm miss kept as unknown",
+                                        "repo": d["repo"]["full_name"], "alert": k, "package": a["package"], "version": a["version"],
                                         "symbols": ";".join(f"{s['module']}:{s['qualname']}" for s, t in ex["syms"] if t == "executed"),
                                         "basis": basis_tests, "tier": a["mapping"]["tier"], "root_cause": "", "evidence": ""})
         abl.append({"config": name, "weak": weak, "hazards": haz, "symbols": symbols, "tiers": tiers, "osv_scanner_alerts": A_tot, "kept_prod": kept,
-                    "unknown_prod": n_unknown_prod, "reduction_X": round(1 - kept / A_tot, 4) if A_tot else None, "V": v, "Z": z, "Y": y, "Y_strict": ys,
+                    "unknown_prod": n_unknown_prod, "reduction_X": round(1 - kept / A_tot, 4) if A_tot else None, "V": v, "V_called_unreachable": vu, "Z": z, "Y": y, "Y_strict": ys, "false_negatives": z - y,
                     "recall_Y_over_Z": round(y / z, 4) if z else None})
     write_csv(out / "ablations.csv", abl)
     write_csv(out / "false_negatives.csv", fn_rows)
@@ -265,7 +273,7 @@ def evaluate(out: Path) -> dict:
                         "missed_in_reached_module": sum(1 for m in df["missed"] if m[4]), "missed_module_not_reached": sum(1 for m in df["missed"] if not m[4]),
                         "files_changed_skipped": df["files_changed"], "harness_functions_excluded": h_exec})
         for name, version, mod, q, mod_reached in df["missed"]:
-            miss_pool.append({"config": "function-level", "repo": d["repo"]["full_name"], "alert": "", "package": name, "version": version,
+            miss_pool.append({"config": "function-level", "kind": "function executed by a test, not reached", "repo": d["repo"]["full_name"], "alert": "", "package": name, "version": version,
                               "symbols": f"{mod}:{q}", "basis": "no-path" if mod_reached else "module-not-imported", "tier": "", "root_cause": "", "evidence": ""})
     if fs_rows:
         tot_fs = {k: sum(r[k] for r in fs_rows) for k in ("executed_dependency_functions", "reached_firm", "reached_firm_or_weak", "missed", "missed_in_reached_module", "missed_module_not_reached", "harness_functions_excluded")}
@@ -303,10 +311,12 @@ def evaluate(out: Path) -> dict:
         "X_per_repo_range": [min(xs), max(xs)] if xs else None,
         "X_by_basis_points": {b: round(tot[f"unreach_{b}"] / max(1, tot["osv_scanner_alerts"]), 4) for b in ("no_path", "package_not_imported", "not_installed")},
         "labels_prod": {k: tot[k] for k in ("reachable", "unknown", "not_applicable", "unreachable")},
-        "V": tot["verifiable"], "Z": Zt, "Y": Yt, "Y_strict": Yst,
+        "V": tot["verifiable"], "alerts_of_test_runner_packages_left_out": harness_total, "Z": Zt, "Y": Yt, "Y_strict": Yst,
         "recall_Y_over_Z": round(Yt / Zt, 4) if Zt else None, "recall_ci95": [round(zlo, 4), round(zhi, 4)],
         "recall_strict": round(Yst / Zt, 4) if Zt else None, "recall_strict_ci95": [round(slo, 4), round(shi, 4)],
-        "false_negatives": sum(r["config"] == "default" for r in fn_rows), "false_negatives_hazards_off": sum(r["config"] == "hazards=off" for r in fn_rows), "precision_reachable_lower_bound": round(prec_lb, 4) if prec_lb is not None else None,
+        "false_negatives": sum(r["config"] == "default" and r["kind"] == "false negative" for r in fn_rows),
+        "false_negatives_hazards_off": sum(r["config"] == "hazards=off" and r["kind"] == "false negative" for r in fn_rows),
+        "firm_misses_kept_as_unknown": sum(r["config"] == "default" and r["kind"] != "false negative" for r in fn_rows), "precision_reachable_lower_bound": round(prec_lb, 4) if prec_lb is not None else None,
         "function_level": ({**tot_fs, "recall_firm_or_weak": round(tot_fs["reached_firm_or_weak"] / max(1, tot_fs["executed_dependency_functions"]), 4),
                             "recall_firm": round(tot_fs["reached_firm"] / max(1, tot_fs["executed_dependency_functions"]), 4)} if tot_fs else None),
         "parity_equal_vulnerable_pins": f"{n_equal} of {len(par)}", "parity_share": round(n_equal / len(par), 4) if par else None,

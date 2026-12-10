@@ -1,0 +1,7 @@
+label_tests,executed,count
+reachable,executed,71
+reachable,not_executed,456
+unknown,executed,5
+unknown,not_executed,931
+unreachable,executed,0
+unreachable,not_executed,29

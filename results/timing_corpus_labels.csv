@@ -1,0 +1,4 @@
+project,pins,alerts,reachable,unknown,unreachable,not_applicable,entries_mode,entries,nodes,edges,with_symbols
+pallets__flask,78,66,1,65,0,0,prod,8,2597,10430,52
+Textualize__rich,57,74,0,30,44,0,prod,92,10586,56732,71
+huggingface__ml-intern,177,237,83,154,0,0,prod,52,50471,389541,156

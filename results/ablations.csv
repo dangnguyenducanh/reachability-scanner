@@ -1,0 +1,13 @@
+config,weak,hazards,symbols,tiers,osv_scanner_alerts,kept_prod,unknown_prod,reduction_X,V,V_called_unreachable,Z,Y,Y_strict,false_negatives,recall_Y_over_Z
+default,unknown,default,loose,all,2474,2047,1593,0.1726,1492,29,76,76,71,0,1.0
+weak=reachable,reachable,default,loose,all,2474,2047,1431,0.1726,1492,29,76,76,76,0,1.0
+weak=dropped,dropped,default,loose,all,2474,2047,1593,0.1726,1492,29,76,76,71,0,1.0
+hazards=off,unknown,off,loose,all,2474,960,506,0.612,1492,801,76,76,71,0,1.0
+hazards=strict,unknown,strict,loose,all,2474,2245,1791,0.0926,1492,0,76,76,71,0,1.0
+hazards=imported-only,unknown,imported-only,loose,all,2474,1668,1214,0.3258,1492,183,76,76,71,0,1.0
+hazards=direct-only,unknown,direct-only,loose,all,2474,1679,1225,0.3213,1492,183,76,76,71,0,1.0
+symbols=verified-only,unknown,default,verified,all,2474,2038,1725,0.1762,1129,16,54,54,51,0,1.0
+symbols=no-module-kind,unknown,default,nomodule,all,2474,2047,1626,0.1726,1492,29,76,76,69,0,1.0
+symbols=drop-broad-fixes,unknown,default,nobroad,all,2474,2045,1610,0.1734,1451,29,68,68,63,0,1.0
+tiers=T1,unknown,default,loose,T1,2474,2026,2026,0.1811,2,0,0,0,0,0,
+tiers=T1+T2,unknown,default,loose,T1+T2,2474,2047,1593,0.1726,1489,29,76,76,71,0,1.0

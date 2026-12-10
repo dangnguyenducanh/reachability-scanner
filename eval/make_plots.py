@@ -4,8 +4,7 @@
 
 Left: one horizontal bar per repository (sorted by osv-scanner alert count), split into what reachscan suppresses
 (`unreachable`, three shades by basis), what it keeps as `unknown`, and `reachable` (hatched where a test executed
-the vulnerable function).  Right: recall of the test-entry run (Y over Z) against alert reduction X for every E6
-configuration.  Data: alerts_by_repo.csv, ground_truth_alerts.csv, ablations.csv and the scan files.
+the vulnerable function).  Right: alerts removed by each hazard mode (E6), with the false negatives against the test ground truth.  Data: alerts_by_repo.csv, ground_truth_alerts.csv, ablations.csv and the scan files.
 """
 from __future__ import annotations
 
@@ -66,20 +65,34 @@ def main(res: Path) -> None:
     ax.set_title("What reachscan does with each osv-scanner alert (production entry points)", fontsize=10, loc="left")
     handles = [plt.Rectangle((0, 0), 1, 1, color=C[k]) for k in C] + [plt.Rectangle((0, 0), 1, 1, fill=False, hatch="///")]
     ax.legend(handles, ["unreachable: no path", "unreachable: package not imported", "unreachable: not installed", "unknown (kept)", "reachable (kept)",
-                        "reachable and executed by a test"], fontsize=7, loc="lower right", frameon=False)
+                        "reachable and executed by a test"], fontsize=7, loc="upper center", bbox_to_anchor=(0.5, -0.06), ncol=3, frameon=False)
     ax.spines[["top", "right"]].set_visible(False)
 
-    abl = read(res / "ablations.csv")
-    for r in abl:
-        if r["recall_Y_over_Z"] in ("", None) or r["reduction_X"] in ("", None):
-            continue
-        x, y = 100 * float(r["reduction_X"]), 100 * float(r["recall_Y_over_Z"])
-        bx.scatter(x, y, s=50 if r["config"] != "default" else 90, color="#D55E00" if r["config"] == "default" else "#0072B2", zorder=3)
-        bx.annotate(r["config"], (x, y), textcoords="offset points", xytext=(4, 4), fontsize=6.5)
-    bx.set_xlabel("alert reduction X (%), production entries")
-    bx.set_ylabel("recall of test-executed vulnerable functions, Y/Z (%)")
-    bx.set_title("Ablations (E6)", fontsize=10, loc="left")
-    bx.grid(alpha=0.25)
+    # right: what the hazard rule costs.  Reduction by basis for each hazard mode (prod labels from the scan files), with the
+    # share of test-executed vulnerable functions that the same configuration labels reachable (hollow) or keeps (filled) in the text
+    abl = {r["config"]: r for r in read(res / "ablations.csv")}
+    modes = ["hazards=strict", "default", "hazards=direct-only", "hazards=imported-only", "hazards=off"]
+    shares = {m: {"no-path": 0, "package-not-imported": 0, "not-installed": 0} for m in modes}
+    total = 0
+    for f in (ROOT / "data" / "scan").glob("*.json"):
+        d = json.loads(f.read_text())
+        total += len(d["modes"]["prod"]["variants"]["default"])
+        for m in modes:
+            for _k, lab, basis in d["modes"]["prod"]["variants"][m]:
+                if lab == "unreachable":
+                    shares[m][basis] += 1
+    for i, m in enumerate(modes):
+        left = 0.0
+        for basis in ("not-installed", "package-not-imported", "no-path"):
+            w = 100 * shares[m][basis] / total
+            bx.barh(i, w, left=left, color=C[basis], edgecolor="white", linewidth=0.4)
+            left += w
+        r = abl[m]
+        bx.text(left + 1, i, f"X={100 * float(r['reduction_X']):.1f}%  FN={r['false_negatives']}/{r['Z']}  reachable-only {r['Y_strict']}/{r['Z']}", va="center", fontsize=7)
+    bx.set_yticks(range(len(modes)), ["strict (any hazard)", "default (as shipped)", "direct-only", "imported-only", "off"], fontsize=8)
+    bx.set_xlim(0, 100)
+    bx.set_xlabel("alerts removed (% of osv-scanner alerts), by basis")
+    bx.set_title("Cost of the hazard rule (E6)", fontsize=10, loc="left")
     bx.spines[["top", "right"]].set_visible(False)
     fig.tight_layout()
     fig.savefig(res / "fig_alert_reduction.png", dpi=130)

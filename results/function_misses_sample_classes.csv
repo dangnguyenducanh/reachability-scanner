@@ -1,0 +1,7 @@
+config,root_cause,count
+"function-level/function executed by a test, not reached",metaclass,9
+"function-level/function executed by a test, not reached",module not imported,204
+"function-level/function executed by a test, not reached",no static call site,90
+"function-level/function executed by a test, not reached",property,15
+"function-level/function executed by a test, not reached",unmodelled dunder,62
+"function-level/function executed by a test, not reached",unresolved call site,220

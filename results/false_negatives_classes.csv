@@ -1,0 +1,9 @@
+config,root_cause,count
+default/firm miss kept as unknown,no static call site,1
+default/firm miss kept as unknown,unresolved call site,4
+hazards=direct-only/firm miss kept as unknown,no static call site,1
+hazards=direct-only/firm miss kept as unknown,unresolved call site,4
+hazards=imported-only/firm miss kept as unknown,no static call site,1
+hazards=imported-only/firm miss kept as unknown,unresolved call site,4
+hazards=off/firm miss kept as unknown,no static call site,1
+hazards=off/firm miss kept as unknown,unresolved call site,4

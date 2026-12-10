@@ -1,0 +1,15 @@
+tier,outcome,count
+T1,no_function,1
+T1,symbol_missing,3
+T1,symbols,2
+T2,no_function,29
+T2,not_in_dist,247
+T2,symbol_missing,39
+T2,symbols,1688
+T3,symbol_missing,21
+T3,symbols,3
+none,fetch_failed,8
+none,no_py_changes,39
+none,no_ref,207
+none,only_tests_or_docs,185
+none,pr_not_found,2

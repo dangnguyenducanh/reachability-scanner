@@ -1,0 +1,63 @@
+{
+ "n_repos": 30,
+ "formats": {
+  "uv.lock": 23,
+  "requirements.txt": 1,
+  "poetry.lock": 6
+ },
+ "osv_scanner_alerts": 2474,
+ "kept": 2047,
+ "X_pooled": 0.1726,
+ "X_macro": 0.2332,
+ "X_macro_ci95": [
+  0.1221,
+  0.3657
+ ],
+ "X_per_repo_range": [
+  0.0,
+  1.0
+ ],
+ "X_by_basis_points": {
+  "no_path": 0.0004,
+  "package_not_imported": 0.0918,
+  "not_installed": 0.0804
+ },
+ "labels_prod": {
+  "reachable": 454,
+  "unknown": 1593,
+  "not_applicable": 0,
+  "unreachable": 427
+ },
+ "V": 1492,
+ "alerts_of_test_runner_packages_left_out": 9,
+ "Z": 76,
+ "Y": 76,
+ "Y_strict": 71,
+ "recall_Y_over_Z": 1.0,
+ "recall_ci95": [
+  0.9519,
+  1.0
+ ],
+ "recall_strict": 0.9342,
+ "recall_strict_ci95": [
+  0.8551,
+  0.9716
+ ],
+ "false_negatives": 0,
+ "false_negatives_hazards_off": 0,
+ "firm_misses_kept_as_unknown": 5,
+ "precision_reachable_lower_bound": 0.1347,
+ "function_level": {
+  "executed_dependency_functions": 80195,
+  "reached_firm": 50962,
+  "reached_firm_or_weak": 68696,
+  "missed": 11499,
+  "missed_in_reached_module": 7089,
+  "missed_module_not_reached": 4410,
+  "harness_functions_excluded": 25573,
+  "recall_firm_or_weak": 0.8566,
+  "recall_firm": 0.6355
+ },
+ "parity_equal_vulnerable_pins": "30 of 30",
+ "parity_share": 1.0
+}

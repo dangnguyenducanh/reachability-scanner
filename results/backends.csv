@@ -1,0 +1,49 @@
+repo,tool,test_files,executed_project_functions,reached_project_functions,recall_of_executed,seconds,nodes,edges,error,load_average,jaccard_vs_own_firm,jaccard_vs_jarvis,jaccard_vs_pycg,positives_Z,positives_with_symbol_reached
+x-hw/amazing-qr,own_firm,11,29,31,1.0,1.9,2461,8827,,54.9,1.0,0.839,0.935,5,5
+x-hw/amazing-qr,own_firm+weak,11,29,31,1.0,1.9,2461,8827,,54.9,1.0,0.839,0.935,5,5
+x-hw/amazing-qr,jarvis,11,29,26,0.862,1.4,766,1518,,54.9,0.839,1.0,0.833,5,0
+x-hw/amazing-qr,pycg,11,29,29,1.0,2.1,230,399,,54.9,0.935,0.833,1.0,5,
+GreyDGL/PentestGPT,own_firm,28,62,69,1.0,44.7,17457,111968,,55.4,1.0,0.778,0.0,2,2
+GreyDGL/PentestGPT,own_firm+weak,28,62,72,1.0,44.7,17457,111968,,55.4,0.958,0.747,0.0,2,2
+GreyDGL/PentestGPT,jarvis,28,62,59,0.903,9.3,4585,9333,,55.4,0.778,1.0,0.0,2,1
+GreyDGL/PentestGPT,pycg,28,62,0,0.0,1.3,0,0,IndexError: list index out of range,55.4,0.0,0.0,,2,
+wilsonfreitas/awesome-quant,own_firm,17,86,89,0.837,1.9,3602,23248,,59.7,1.0,0.775,0.0,0,0
+wilsonfreitas/awesome-quant,own_firm+weak,17,86,91,0.86,1.9,3602,23248,,59.7,0.978,0.758,0.0,0,0
+wilsonfreitas/awesome-quant,jarvis,17,86,69,0.628,2.2,1672,3666,,59.7,0.775,1.0,0.0,0,0
+wilsonfreitas/awesome-quant,pycg,17,86,0,0.0,1.1,0,0,IndexError: list index out of range,59.7,0.0,0.0,,0,
+pallets/flask,own_firm,27,295,246,0.783,2.8,4896,20973,,54.5,1.0,0.346,0.0,1,1
+pallets/flask,own_firm+weak,27,295,312,0.98,2.8,4896,20973,,54.5,0.788,0.272,0.0,1,1
+pallets/flask,jarvis,27,295,85,0.285,4.1,2148,4117,,54.5,0.346,1.0,0.0,1,0
+pallets/flask,pycg,27,295,0,0.0,2.0,0,0,IndexError: list index out of range,54.5,0.0,0.0,,1,
+tadata-org/fastapi_mcp,own_firm,10,28,33,1.0,10.1,8225,39782,,54.1,1.0,0.727,0.0,4,4
+tadata-org/fastapi_mcp,own_firm+weak,10,28,34,1.0,10.1,8225,39782,,54.1,0.971,0.706,0.0,4,4
+tadata-org/fastapi_mcp,jarvis,10,28,24,0.679,5.7,3458,7248,,54.1,0.727,1.0,0.0,4,1
+tadata-org/fastapi_mcp,pycg,10,28,0,0.0,1.7,0,0,IndexError: list index out of range,54.1,0.0,0.0,,4,
+abi/screenshot-to-code,own_firm,40,310,402,1.0,27.2,17774,99441,,52.0,1.0,0.813,0.0,12,10
+abi/screenshot-to-code,own_firm+weak,40,310,402,1.0,27.2,17774,99441,,52.0,1.0,0.813,0.0,12,12
+abi/screenshot-to-code,jarvis,40,310,327,0.942,16.3,10660,23723,,52.0,0.813,1.0,0.0,12,6
+abi/screenshot-to-code,pycg,40,310,0,0.0,1.0,0,0,IndexError: list index out of range,52.0,0.0,0.0,,12,
+mingrammer/diagrams,own_firm,7,61,40,0.623,0.8,1643,5256,,54.4,1.0,0.3,0.0,1,1
+mingrammer/diagrams,own_firm+weak,7,61,50,0.754,0.8,1643,5256,,54.4,0.8,0.24,0.0,1,1
+mingrammer/diagrams,jarvis,7,61,12,0.197,1.6,726,1307,,54.4,0.3,1.0,0.0,1,0
+mingrammer/diagrams,pycg,7,61,0,0.0,2.3,0,0,IndexError: list index out of range,54.4,0.0,0.0,,1,
+virattt/ai-hedge-fund,own_firm,44,616,576,0.867,38.1,48816,393373,,54.5,1.0,0.563,0.0,1,1
+virattt/ai-hedge-fund,own_firm+weak,44,616,659,0.974,38.1,48816,393373,,54.5,0.874,0.493,0.0,1,1
+virattt/ai-hedge-fund,jarvis,44,616,337,0.544,47.7,21201,53918,,54.5,0.563,1.0,0.0,1,0
+virattt/ai-hedge-fund,pycg,44,616,0,0.0,1.2,0,0,IndexError: list index out of range,54.5,0.0,0.0,,1,
+jdepoix/youtube-transcript-api,own_firm,4,82,73,0.817,0.6,2444,7387,,49.8,1.0,0.699,0.0,4,3
+jdepoix/youtube-transcript-api,own_firm+weak,4,82,88,1.0,0.6,2444,7387,,49.8,0.83,0.58,0.0,4,4
+jdepoix/youtube-transcript-api,jarvis,4,82,51,0.598,1.2,996,1882,,49.8,0.699,1.0,0.0,4,2
+jdepoix/youtube-transcript-api,pycg,4,82,0,0.0,1.6,0,0,IndexError: list index out of range,49.8,0.0,0.0,,4,
+soxoj/maigret,own_firm,71,274,259,0.931,14.3,23341,129261,,50.6,1.0,0.815,0.0,0,0
+soxoj/maigret,own_firm+weak,71,274,282,0.964,14.3,23341,129261,,50.6,0.918,0.748,0.0,0,0
+soxoj/maigret,jarvis,71,274,211,0.755,19.8,8253,18878,,50.6,0.815,1.0,0.0,0,0
+soxoj/maigret,pycg,71,274,0,0.0,1.1,0,0,IndexError: list index out of range,50.6,0.0,0.0,,0,
+Textualize/rich,own_firm,63,753,605,0.746,11.1,11558,66696,,53.6,1.0,0.659,0.0,0,0
+Textualize/rich,own_firm+weak,63,753,700,0.855,11.1,11558,66696,,53.6,0.864,0.581,0.0,0,0
+Textualize/rich,jarvis,63,753,407,0.499,4.8,2448,5713,,53.6,0.659,1.0,0.0,0,0
+Textualize/rich,pycg,63,753,0,0.0,2.0,0,0,IndexError: list index out of range,53.6,0.0,0.0,,0,
+pallets/click,own_firm,43,304,317,0.819,0.8,2748,12244,,50.5,1.0,0.0,0.0,1,1
+pallets/click,own_firm+weak,43,304,424,0.974,0.8,2748,12244,,50.5,0.748,0.0,0.0,1,1
+pallets/click,jarvis,43,304,0,0.0,1.4,0,0,AttributeError: 'NoneType' object has no attribute 'reset_counters',50.5,0.0,,,1,0
+pallets/click,pycg,43,304,0,0.0,1.6,0,0,IndexError: list index out of range,50.5,0.0,,,1,

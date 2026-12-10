@@ -130,7 +130,9 @@ def main(out: Path, names: list[str], cap: int) -> None:
                 "own_firm+weak": {"seconds": own_s, "nodes": gstats["nodes"], "edges": gstats["edges"], "error": ""}}
         # ---------------- JARVIS and PyCG, same entry files; names with a leading `src.` are the src/ layout of the merged tree
         norm = lambda n: n[4:] if n.startswith("src.") and (root / "src").is_dir() else n   # noqa: E731
-        for tool, roots in (("jarvis", [root] + dists), ("pycg", [root])):
+        # src layout: the tools resolve `import flask` against the merged tree's top level, so src/ contents go there too
+        proj = ([root / "src"] if (root / "src").is_dir() else []) + [root]
+        for tool, roots in (("jarvis", proj + dists), ("pycg", proj)):
             res = cgb.run_backend(tool, roots, entry_files, timeout=LIMIT_S)
             nodes = set(res["edges"]) | {c for v in res["edges"].values() for c in v}
             starts = [n for n in nodes if is_test_module(norm(n))]          # pytest runs every test: all test-module names are starts
