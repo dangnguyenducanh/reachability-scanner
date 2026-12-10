@@ -1,0 +1,19 @@
+# Repositories I probed by hand on 2026-12-10 (raw.githubusercontent.com): a lockfile sits at the root.
+# Committed before the GitHub search runs (SPEC 6.2). Several are too large or need services; the filters drop them.
+fastapi/full-stack-fastapi-template
+paperless-ngx/paperless-ngx
+mealie-recipes/mealie
+getsentry/sentry
+python-poetry/poetry
+Textualize/textual
+beetbox/beets
+zulip/zulip
+saleor/saleor
+apache/airflow
+pydantic/pydantic-ai
+browser-use/browser-use
+open-webui/open-webui
+healthchecks/healthchecks
+searxng/searxng
+netbox-community/netbox
+home-assistant/core
